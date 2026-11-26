@@ -1,0 +1,23 @@
+# Virtual environment
+venv/
+.venv/
+
+# Cache Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Database lokal
+*.db
+*.sqlite3
+
+# Rahasia / konfigurasi pribadi
+.env
+.streamlit/secrets.toml
+
+# Pengaturan editor dan sistem
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
