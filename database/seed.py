@@ -8,7 +8,8 @@ import sqlite3
 import secrets
 from datetime import date, timedelta, datetime
 
-from database.connection import get_connection
+from database.connection import get_connection, init_db
+from services.auth_service import hash_password
 
 
 def clear_data(conn: sqlite3.Connection) -> None:
@@ -20,24 +21,23 @@ def clear_data(conn: sqlite3.Connection) -> None:
 
 
 def seed_users(conn: sqlite3.Connection) -> dict:
-    """Buat 1 merchant dan 2 customer demo. Password demo: 'password123' (belum di-hash asli,
-    ganti dengan bcrypt.hashpw(...) saat auth_service Peran 3 sudah siap)."""
+    """Buat 1 merchant dan 2 customer demo. Password demo: 'password123'."""
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Warung Bu Sari", "merchant@demo.com", "demo_hash_merchant", "merchant"),
+        ("Warung Bu Sari", "merchant@demo.com", hash_password("password123"), "merchant"),
     )
     merchant_id = cur.lastrowid
 
     cur.execute(
         "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Dimas", "customer1@demo.com", "demo_hash_customer1", "customer"),
+        ("Dimas", "customer1@demo.com", hash_password("password123"), "customer"),
     )
     customer1_id = cur.lastrowid
 
     cur.execute(
         "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Nadia", "customer2@demo.com", "demo_hash_customer2", "customer"),
+        ("Nadia", "customer2@demo.com", hash_password("password123"), "customer"),
     )
     customer2_id = cur.lastrowid
 
@@ -135,6 +135,7 @@ def seed_orders(conn: sqlite3.Connection, listing_id: int, customer1_id: int, cu
 
 
 def run():
+    init_db()
     conn = get_connection()
     clear_data(conn)
 
