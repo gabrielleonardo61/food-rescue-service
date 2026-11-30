@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS daily_records (
     tanggal DATE NOT NULL,
     jumlah_produksi INTEGER NOT NULL,
     jumlah_terjual INTEGER NOT NULL,
-    FOREIGN KEY (food_item_id) REFERENCES food_items(id)
+    FOREIGN KEY (food_item_id) REFERENCES food_items(id),
+    UNIQUE (food_item_id, tanggal)  -- satu catatan per menu per hari
 );
 
 CREATE TABLE IF NOT EXISTS listings (
