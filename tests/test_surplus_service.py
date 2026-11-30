@@ -2,7 +2,12 @@
 import sqlite3
 import pytest
 from database.connection import SCHEMA_PATH
-from services.surplus_service import hitung_surplus, get_surplus_summary, get_top_surplus_menus
+from services.surplus_service import (
+    hitung_surplus,
+    get_surplus_summary,
+    get_pola_surplus,
+    get_top_surplus_menus,
+)
 from services.recommendation_service import get_rekomendasi_produksi
 
 
@@ -64,3 +69,21 @@ def test_top_surplus_menus_urut_menurun(conn):
     _isi_daily_records(conn, 2, 3, produksi=10, terjual=8)   # surplus 2/hari
     df = get_top_surplus_menus(conn=conn)
     assert list(df["nama_menu"]) == ["Nasi", "Teh"]
+
+
+def test_tanggal_ganda_ditolak(conn):
+    _isi_daily_records(conn, 1, 1, produksi=30, terjual=25)
+    with pytest.raises(sqlite3.IntegrityError):
+        _isi_daily_records(conn, 1, 1, produksi=10, terjual=5)
+
+
+def test_pola_surplus_urut_per_tanggal(conn):
+    for tanggal, terjual in [("2026-11-03", 28), ("2026-11-01", 20), ("2026-11-02", 25)]:
+        conn.execute(
+            "INSERT INTO daily_records (food_item_id, tanggal, jumlah_produksi, jumlah_terjual) "
+            "VALUES (1, ?, 30, ?)",
+            (tanggal, terjual),
+        )
+    df = get_pola_surplus(1, conn)
+    assert list(df["tanggal"]) == ["2026-11-01", "2026-11-02", "2026-11-03"]
+    assert list(df["surplus"]) == [10, 5, 2]

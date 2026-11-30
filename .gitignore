@@ -21,3 +21,5 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+# Output graphify (knowledge graph lokal)
+graphify-out/

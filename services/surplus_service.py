@@ -36,7 +36,7 @@ def get_pola_surplus(food_item_id: int, conn=None) -> pd.DataFrame | None:
     df = _get_daily_records_df(food_item_id, conn)
     if df.empty:
         return None
-    return df.sort_values("surplus", ascending=False)[["tanggal", "surplus"]]
+    return df.sort_values("tanggal")[["tanggal", "surplus"]]
 
 
 def get_top_surplus_menus(merchant_id: int | None = None, conn=None) -> pd.DataFrame:
