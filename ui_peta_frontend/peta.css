@@ -1,0 +1,445 @@
+/* ui_peta_frontend/peta.css - gaya komponen peta FoodRescue (Peran 2).
+   Komponen tidak di shadow root (CSS Google Maps harus berlaku), jadi semua
+   aturan di sini diawali .frp supaya tidak bocor ke halaman lain. */
+
+.frp {
+  --frp-hijau: #173b32;
+  --frp-aksen: #1fa971;
+  --frp-aksen-muda: #e3f5ec;
+  --frp-oranye: #f28c38;
+  --frp-teks: #1d2b26;
+  --frp-redup: #66766f;
+  --frp-garis: #e3eae6;
+  font-family: inherit;
+  color: var(--frp-teks);
+}
+.frp *,
+.frp *::before,
+.frp *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- kartu dan peta ---------- */
+.frp .frp-kartu {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #fff;
+  border: 1px solid var(--frp-garis);
+  box-shadow: 0 12px 32px rgba(20, 45, 39, 0.12);
+}
+.frp .frp-peta {
+  width: 100%;
+  height: 360px;
+}
+.frp .frp-mode-driver .frp-peta {
+  height: 440px;
+}
+.frp .frp-peta-mini {
+  height: 190px;
+}
+.frp .frp-kosong {
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px dashed #c9d8cf;
+  background: #f6faf8;
+  color: var(--frp-redup);
+  font-size: 14px;
+}
+
+/* ---------- tombol, ikon, chip ---------- */
+.frp .frp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.frp .frp-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.frp .frp-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.frp .frp-btn-utama {
+  background: var(--frp-hijau);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(23, 59, 50, 0.25);
+}
+.frp .frp-btn-utama:hover:not(:disabled) {
+  background: #1d4a3f;
+}
+.frp .frp-btn-ghost {
+  background: #fff;
+  color: var(--frp-hijau);
+  border-color: var(--frp-garis);
+}
+.frp .frp-btn-ghost:hover:not(:disabled) {
+  background: #f4f8f6;
+}
+.frp .frp-btn:focus-visible,
+.frp .frp-bulat:focus-visible {
+  outline: 3px solid rgba(31, 169, 113, 0.45);
+  outline-offset: 2px;
+}
+.frp .frp-ikon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+.frp .frp-ikon svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.frp .frp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--frp-aksen-muda);
+  color: var(--frp-hijau);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.frp .frp-chip::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--frp-aksen);
+}
+.frp .frp-chip-customer {
+  background: #fdeedf;
+}
+.frp .frp-chip-customer::before {
+  background: var(--frp-oranye);
+}
+.frp .frp-redup {
+  color: var(--frp-redup);
+  font-size: 13px;
+}
+
+/* ---------- penanda di atas peta ---------- */
+.frp .frp-penanda {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.frp .frp-pin {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 7px));
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 2px solid #fff;
+  border-radius: 12px;
+  color: #fff;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+}
+.frp .frp-pin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border-right: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: translateX(-50%) rotate(45deg);
+}
+.frp .frp-pin .frp-ikon {
+  width: 20px;
+  height: 20px;
+}
+.frp .frp-pin-merchant {
+  background: var(--frp-hijau);
+}
+.frp .frp-pin-customer {
+  background: var(--frp-oranye);
+}
+.frp .frp-titik-driver,
+.frp .frp-denyut {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--frp-aksen);
+  transform: translate(-50%, -50%);
+}
+.frp .frp-titik-driver {
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.frp .frp-denyut {
+  animation: frp-denyut 1.8s ease-out infinite;
+}
+@keyframes frp-denyut {
+  from {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.45;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(3.4);
+    opacity: 0;
+  }
+}
+
+/* ---------- mode pilih lokasi ---------- */
+.frp .frp-pin-tengah {
+  position: absolute;
+  left: 50%;
+  top: 180px; /* tengah peta setinggi 360px */
+  transform: translate(-50%, -100%);
+  color: var(--frp-hijau);
+  pointer-events: none;
+  transition: transform 0.15s ease;
+}
+.frp .frp-pin-tengah .frp-ikon {
+  width: 34px;
+  height: 45px;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.25));
+}
+.frp .frp-pin-tengah svg path {
+  fill: currentColor;
+  stroke: none;
+}
+.frp .frp-pin-tengah svg circle {
+  fill: #fff;
+  stroke: none;
+}
+.frp .frp-geser .frp-pin-tengah {
+  transform: translate(-50%, calc(-100% - 10px));
+}
+.frp .frp-bawah {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--frp-garis);
+}
+.frp .frp-koordinat {
+  flex: 1;
+  text-align: center;
+  color: var(--frp-redup);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- mode driver ---------- */
+.frp .frp-panel {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 10px 24px rgba(20, 45, 39, 0.16);
+}
+.frp .frp-panel .frp-chip {
+  justify-self: start;
+  margin-bottom: 4px;
+}
+.frp .frp-tujuan {
+  font-size: 16px;
+}
+.frp .frp-alamat {
+  color: var(--frp-redup);
+  font-size: 13px;
+}
+.frp .frp-ringkas {
+  margin-top: 2px;
+  color: var(--frp-hijau);
+  font-size: 13px;
+  font-weight: 700;
+}
+.frp .frp-ringkas:empty {
+  display: none;
+}
+.frp .frp-bulat {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--frp-garis);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--frp-aksen);
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(20, 45, 39, 0.14);
+}
+.frp .frp-bulat.frp-redup {
+  color: var(--frp-redup);
+}
+.frp .frp-gps {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--frp-hijau);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.frp .frp-gps[hidden] {
+  display: none;
+}
+
+/* ---------- mode tawaran (notifikasi order) ---------- */
+.frp .frp-mode-tawaran {
+  border: 2px solid var(--frp-aksen);
+  animation: frp-masuk 0.35s ease-out;
+}
+@keyframes frp-masuk {
+  from {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.frp .frp-atas {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.frp .frp-cincin {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 52px;
+}
+.frp .frp-cincin svg {
+  width: 52px;
+  height: 52px;
+  transform: rotate(-90deg);
+}
+.frp .frp-cincin circle {
+  fill: none;
+  stroke-width: 4;
+}
+.frp .frp-cincin-dasar {
+  stroke: var(--frp-garis);
+}
+.frp .frp-cincin-isi {
+  stroke: var(--frp-aksen);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear, stroke 0.3s;
+}
+.frp .frp-detik {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.frp .frp-judul {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.frp .frp-label {
+  color: var(--frp-redup);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.frp .frp-uang {
+  color: var(--frp-hijau);
+  font-size: 24px;
+  line-height: 1.15;
+}
+.frp .frp-genting .frp-cincin-isi {
+  stroke: var(--frp-oranye);
+}
+.frp .frp-genting .frp-detik {
+  color: var(--frp-oranye);
+}
+.frp .frp-habis {
+  border-color: var(--frp-garis);
+  filter: grayscale(0.6);
+}
+.frp .frp-ruas {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 16px 4px;
+  list-style: none;
+}
+.frp .frp-ruas li {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  align-items: start;
+  gap: 10px;
+}
+.frp .frp-ruas li div {
+  display: grid;
+  min-width: 0;
+}
+.frp .frp-ruas strong {
+  font-size: 14px;
+}
+.frp .frp-ruas-titik {
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  border: 3px solid var(--frp-hijau);
+  border-radius: 50%;
+}
+.frp .frp-ruas-customer .frp-ruas-titik {
+  border-color: var(--frp-oranye);
+}
+.frp .frp-ruas-jarak {
+  color: var(--frp-hijau);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.frp .frp-makanan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 16px 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f5f8f6;
+}
+.frp .frp-aksi {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 10px;
+  padding: 14px 16px 16px;
+}

@@ -1,0 +1,131 @@
+# FoodRescue — Konteks Proyek
+
+Aplikasi yang menghubungkan merchant (pemilik tempat makan), customer, dan driver untuk menyelamatkan makanan surplus. Customer memesan lewat reservasi, lalu memilih ambil sendiri (dengan pickup code) atau diantar driver. Dikerjakan oleh 3 orang, dibagi per modul.
+
+## Pembagian peran
+
+- **Peran 1 (Rizal) — Dashboard & Data Management**: dashboard merchant (Streamlit), CRUD menu, form produksi/penjualan harian, grafik ringkasan (Matplotlib). Pembaruan driver: halaman Driver (`pages/6_Driver.py`) dan kolom berat per porsi di form menu.
+- **Peran 2 (saya) — Surplus Analysis & Recommendation**: ERD/schema database (dikerjakan duluan, dipakai semua orang), model `FoodItem`/`DailyRecord`, perhitungan surplus, Surplus Pattern Analyzer, Production Recommendation, unit test. Pembaruan driver: Poin Pengantaran dan algoritma notifikasi order (`poin_service`), lokasi dan rute Google Maps (`lokasi_service`), komponen peta (`ui_peta.py`).
+- **Peran 3 — Rescue Listing & Order Management**: model `Listing`/`Order`, listing surplus, reservasi, pickup code, auth & role access, Food Impact Tracker, integration test. Pembaruan driver: alur pesanan antar di `order_service`, role driver di auth, lokasi toko dan lokasi antar di halaman 4 & 5.
+
+## Struktur folder
+
+```
+foodrescue/
+├── app.py
+├── ui_auth.py             # require_login()
+├── ui_peta.py             # komponen peta Google Maps (Streamlit Components v2)
+├── ui_peta_frontend/      # peta.js dan peta.css untuk ui_peta.py
+├── database/
+│   ├── connection.py     # get_connection(), init_db(), SCHEMA_VERSION
+│   ├── schema.sql
+│   └── seed.py           # data demo
+├── models/                # FoodItem, DailyRecord, Listing, Order, User (dataclass)
+├── services/               # logika bisnis
+├── pages/                 # halaman Streamlit per modul (tanpa __init__.py)
+├── tests/
+├── .streamlit/secrets.toml  # API key Google Maps, tidak di-commit
+└── requirements.txt
+```
+
+## Skema database (v2, disepakati tim 1 Desember 2026)
+
+8 tabel, 3 role user (`merchant`, `customer`, `driver`). Pesanan bisa `ambil` (self-pickup) atau `antar` (diantar driver):
+
+- `users` (id, nama, email, password_hash, role, alamat) — alamat = alamat toko merchant (teks)
+- `food_items` (id, merchant_id→users, nama_menu, kategori, harga_normal, foto_url, aktif, berat_gram)
+- `daily_records` (id, food_item_id→food_items, tanggal, jumlah_produksi, jumlah_terjual)
+- `listings` (id, food_item_id→food_items, harga_khusus, stok, batas_waktu_pengambilan, status: aktif/habis/kedaluwarsa)
+- `orders` (id, listing_id→listings, customer_id→users, jumlah, status: pending/dikonfirmasi/ditugaskan/diantar/selesai/dibatalkan/kedaluwarsa, sudah_diverifikasi, pickup_code, waktu_pesan, waktu_konfirmasi, waktu_selesai, metode: ambil/antar, alamat_antar, lat_antar, lng_antar, ongkir, driver_id→users, waktu_ditugaskan, waktu_diantar)
+- `riwayat_poin` (id, user_id→users, order_id→orders, perubahan, alasan, waktu) — satu-satunya sumber Poin Pengantaran
+- `lokasi_user` (user_id→users sebagai primary key, lat, lng, waktu) — lokasi toko merchant dan posisi GPS terakhir driver
+- `tawaran` (id, order_id→orders, driver_id→users, status: aktif/diterima/dilewati/kedaluwarsa, waktu, jarak_meter, durasi_detik, rute JSON) — notifikasi order untuk driver
+
+**Constraint di database:** `harga_normal NOT NULL DEFAULT 0`, semua harga/jumlah/stok/ongkir ≥ 0, `berat_gram > 0` (boleh NULL), `jumlah_terjual BETWEEN 0 AND jumlah_produksi`, `orders.jumlah ≥ 1`, `UNIQUE(food_item_id, tanggal)`, `pickup_code UNIQUE` (NULL boleh banyak), lat/lng dalam rentang valid. Pesanan `ambil` tidak boleh punya alamat/lokasi antar, ongkir, atau driver; pesanan `antar` wajib punya alamat dan lat/lng. `driver_id` wajib saat `ditugaskan`/`diantar` dan NULL saat `pending`/`dikonfirmasi`. `tawaran`: `UNIQUE(order_id, driver_id)`, dan paling banyak satu tawaran `aktif` per order dan per driver (partial unique index).
+
+**Versi schema:** `PRAGMA user_version = 2` di `schema.sql` harus sama dengan `SCHEMA_VERSION` di `connection.py`; `get_connection()` menolak DB versi lain dengan pesan yang jelas. Schema berubah → naikkan keduanya, hapus `data/foodrescue.db`, lalu seed ulang (`CREATE TABLE IF NOT EXISTS` tidak mengubah tabel lama).
+
+**Keputusan penting:**
+- `pickup_code` NULL saat status `pending`, baru dibuat oleh `order_service.generate_pickup_code()` (6 karakter, tanpa 0/O/1/I) saat merchant konfirmasi → status `dikonfirmasi`. Merchant tidak melihat kode. Pesanan ambil: customer yang menunjukkan kode (tampil di `pages/5_Reservasi.py` hanya saat `dikonfirmasi`; `get_pickup_display()` tidak jadi dibuat). Pesanan antar: driver yang menunjukkan kode setelah menerima order; verifikasi merchant mengubah status ke `diantar`, lalu driver menandai `selesai`.
+- **Poin Pengantaran adalah logika tertutup:** tidak pernah terlihat oleh customer maupun driver (tidak ada angka poin, tier, riwayat, atau sanksi di halaman). Poin tidak disimpan di `users`, jadi tidak ikut ke objek `User`. Poin = 100 + SUM(`riwayat_poin.perubahan`), selalu 0–100. Jangan menambah fungsi publik yang mengembalikan poin.
+- Tombol Diantar tersedia untuk semua customer. Customer berpoin rendah (< 50) tidak diblokir, hanya ditawarkan paling akhir.
+- **Notifikasi order, bukan daftar tugas:** order antar `dikonfirmasi` ditawarkan ke satu driver selama 2 menit. Lewati atau tidak direspons → pindah ke driver berikutnya; driver itu langsung bisa ditawari order lain, tapi order yang sama tidak ditawarkan ulang kepadanya. Driver yang membawa order (`ditugaskan`/`diantar`) tidak ditawari. Driver berpoin tertinggi didahulukan; jika sama, yang paling lama menganggur.
+- Driver dianggap online jika `lokasi_user.waktu` diperbarui dalam 2 menit terakhir; ini otomatis selama halaman Driver terbuka. Order dari merchant tanpa lokasi toko tidak bisa ditawarkan.
+- Jarak dan waktu di notifikasi = rute motor (Google Routes API, `TWO_WHEELER`) driver → merchant → customer. Rute dihitung sekali saat order ditawarkan dan dipakai lagi untuk peta navigasi.
+- Sanksi dan bonus (`_ATURAN_POIN` di `poin_service`): batal sebelum driver ditugaskan tanpa sanksi; customer batal saat `ditugaskan` −10, saat `diantar` −20; driver batal sebelum mengambil makanan −10, sesudahnya −25; pesanan selesai +2 untuk customer, pengantaran selesai +2 untuk driver.
+
+## Yang sudah selesai
+
+**Peran 2 (saya):**
+- `database/schema.sql` (v2); `database/connection.py` — `get_connection()` otomatis membuat tabel jika file DB belum ada dan menolak DB dengan versi schema lain, `init_db()`
+- `database/seed.py` — data demo (1 merchant beralamat dan berlokasi, 2 customer, 2 driver, 2 menu dengan berat, 10 hari daily_records, 1 listing, 2 order ambil, 2 order antar yang menunggu driver). Poin lewat `catat_poin` asli: driver2 75, Nadia (customer2) 40 sehingga order-nya ditawarkan paling akhir. Posisi driver dicatat kemarin, jadi Google tidak dipanggil sampai halaman Driver dibuka. Menolak jalan jika DB sudah berisi data; `python -m database.seed --reset` untuk hapus & isi ulang (`clear_data()` ikut mengosongkan tabel baru)
+- `models/food_item.py`, `models/daily_record.py` (dataclass, `tanggal` berupa string `YYYY-MM-DD`; belum dipakai service — service mengembalikan `sqlite3.Row`/DataFrame). Field `alamat` di `models/user.py` juga ditambah Peran 2 supaya `login()` (`User(**dict(row))`) tetap jalan.
+- `services/surplus_service.py`:
+  - `hitung_surplus(produksi, terjual)` — tidak pernah negatif
+  - `get_surplus_summary(food_item_id, conn=None)` — total & rata-rata surplus, None jika kosong
+  - `get_pola_surplus(food_item_id, conn=None)` — surplus per tanggal, diurutkan
+  - `get_top_surplus_menus(merchant_id=None, conn=None)` — ranking menurun, termasuk menu nonaktif, DataFrame kosong jika tidak ada data
+- `services/recommendation_service.py`:
+  - `get_rekomendasi_produksi(food_item_id, conn=None)` — rata-rata penjualan × 1.1 dibulatkan .5 ke atas, **None jika data < 7 hari**
+- `pages/3_Analisis_Surplus.py` — khusus merchant (login): ranking surplus, ringkasan & grafik pola per menu, rekomendasi produksi
+- `tests/test_surplus_service.py` — fixture SQLite in-memory dari `schema.sql` asli, termasuk test constraint schema v2
+- `services/poin_service.py` (Poin Pengantaran dan notifikasi order):
+  - `catat_poin(conn, user_id, kejadian, order_id)` — terapkan aturan dan catat di `riwayat_poin`; tidak commit, tidak mengembalikan nilai
+  - `get_tawaran(driver_id, conn=None)` — bagikan tawaran yang tertunda, lalu kembalikan notifikasi driver ini (alamat customer, menu, kategori, jumlah, berat total, merchant, jarak/waktu per ruas, ongkir, sisa detik; tanpa poin) atau `None`
+  - `lewati_tawaran(driver_id, tawaran_id, conn=None)` — `ValueError` jika tawaran sudah tidak berlaku
+  - `tandai_diterima(conn, driver_id, tawaran_id)` — kembalikan `order_id`; dipanggil `order_service.terima_tawaran` di transaksi yang sama
+  - `get_rute_tugas(driver_id, conn=None)` — rute order yang sedang dibawa untuk peta navigasi, atau `None`
+- `services/lokasi_service.py` — `simpan_lokasi(user_id, lat, lng, conn=None)` (upsert), `get_lokasi(user_id, conn=None)`, `hitung_rute(titik)` (Routes API; `RuntimeError` tanpa key, `ValueError` jika Google menolak)
+- `ui_peta.py` + `ui_peta_frontend/` — `pilih_lokasi(key, lokasi_awal=None)` (geser peta di bawah pin), `peta_driver(driver_id, rute, key)` (GPS live, posisi disimpan otomatis, rute navigasi), `kartu_tawaran(tawaran, key)` (notifikasi dengan hitung mundur 2 menit dan peta mini; mengembalikan `"terima"`, `"lewati"`, atau `None`). Teks dari database selalu lewat `textContent`.
+- `tests/test_poin_service.py` (algoritma tawaran dan poin, rute Google dipalsukan), `tests/test_lokasi_service.py` (request Routes API dipalsukan), `tests/test_seed.py` (isi seed v2, poin, prioritas, reset berulang), `tests/test_ui_peta.py` (ketiga komponen lewat `AppTest`, key server tidak bocor ke browser, callback GPS, sintaks `peta.js` via Node)
+- README: bagian pengaturan Google Maps
+
+Semua fungsi service Peran 2 menerima `conn` opsional (untuk testing in-memory) — pemanggil biasa cukup panggil tanpa parameter itu. Pengecualian: `catat_poin` dan `tandai_diterima` wajib diberi `conn`, karena harus berjalan di transaksi `order_service`.
+
+**Peran 1 (Rizal):** `services/food_item_service.py` (CRUD menu, nonaktifkan tanpa hapus), `services/daily_record_service.py` (catat harian, riwayat, ringkasan dashboard), `pages/1_Dashboard.py`, `pages/2_Catat_Produksi.py`, `tests/test_role1_services.py`.
+
+**Peran 3:** `services/auth_service.py` (bcrypt, register/login), `ui_auth.py` (`require_login()`), `services/db_utils.py` (`transaction()`, `expire_outdated()`), `services/listing_service.py`, `services/order_service.py` (stok dikurangi saat pesan, dikembalikan saat batal), `pages/4_Rescue_Listing.py`, `pages/5_Reservasi.py`, `app.py`, `tests/test_order_service.py`.
+
+## Kontrak fungsi antar modul
+
+- Peran 2 → dipakai `pages/3_Analisis_Surplus.py`: `get_surplus_summary()`, `get_pola_surplus()`, `get_top_surplus_menus()`, `get_rekomendasi_produksi()`. Dashboard Peran 1 menghitung ringkasannya sendiri lewat SQL di `daily_record_service` (rumus surplus sama: `MAX(produksi - terjual, 0)` — jika rumus berubah, ubah di semua tempat).
+- Peran 3 bisa memanggil `get_rekomendasi_produksi()` untuk sugesti stok listing (belum dipakai).
+- Semua halaman yang butuh user memanggil `require_login()` dari `ui_auth.py`. Direncanakan `require_login(*roles)` untuk membatasi role (tugas Peran 3).
+- Peran 2 → halaman Driver (Peran 1): `ui_peta.peta_driver()`, `ui_peta.kartu_tawaran()`, `poin_service.get_tawaran()`, `lewati_tawaran()`, `get_rute_tugas()`. Contoh pemakaian ada di docstring `ui_peta.py` (dibungkus `st.fragment(run_every="5s")`).
+- Peran 2 → Peran 3: `poin_service.catat_poin(conn, …)` dengan `kejadian` salah satu dari `pesanan_selesai`, `antar_selesai`, `customer_batal_ditugaskan`, `customer_batal_diantar`, `driver_batal_ditugaskan`, `driver_batal_diantar`, di `transaction()` yang sama dengan perubahan status; `poin_service.tandai_diterima(conn, …)`; `ui_peta.pilih_lokasi()` + `lokasi_service.simpan_lokasi()` untuk lokasi toko dan lokasi antar.
+- Peran 3 → halaman Driver (direncanakan): `order_service.terima_tawaran()`, `get_tugas_aktif()`, `batalkan_tugas()`, `selesaikan_antar()`. Semua perubahan status pesanan tetap hanya di `order_service.py`.
+
+## Tooling & konvensi
+
+- Python 3.10+, venv, `requirements.txt`: streamlit, pandas, matplotlib, bcrypt, requests, pytest
+- Format kode: Black/Ruff via `pyproject.toml` (line-length 88)
+- `.gitignore` sudah mencakup venv/, __pycache__/, *.db, .env, `.streamlit/secrets.toml`
+- Streamlit 1.67: komponen peta memakai Custom Components v2 (`st.components.v2.component`) dengan `isolate_styles=False`, karena CSS Google Maps tidak menembus shadow root. Semua CSS komponen diawali `.frp`.
+- Google Maps: `GOOGLE_MAPS_API_KEY` (server, Routes API) dan `GOOGLE_MAPS_BROWSER_KEY` (browser, Maps JavaScript API, dibatasi HTTP referrer) di `.streamlit/secrets.toml`; secret di root otomatis jadi environment variable. Test tidak pernah memanggil Google: monkeypatch `lokasi_service.hitung_rute` atau `requests.post`.
+- Satu branch per modul → PR ke `main`, Peran 3 pegang integrasi
+- Database SQLite lokal (`data/foodrescue.db`), dibuat otomatis oleh `get_connection()`, tidak di-commit
+- Perintah `!` di Claude Code berjalan di Git Bash: pakai `venv/Scripts/python` dan `rm`, bukan sintaks PowerShell
+- Cara menjalankan aplikasi & akun demo: lihat `README.md`
+
+## Yang belum dikerjakan / langkah selanjutnya
+
+Rincian tugas pembaruan driver ada di dokumen tugas (Claude Docs): Peran 1 https://claude.ai/artifact/CGW8ib4i2efKu13vX2r9Qe, Peran 3 https://claude.ai/artifact/StwK9nCFsDMuUHJVavMrNS.
+
+**Peran 2 (saya):**
+- Commit dan PR: schema v2, `poin_service`, `lokasi_service`, dan `ui_peta` belum di-commit, dan bercampur dengan perubahan constraint lama di file yang sama.
+- Uji dengan Google Maps API key asli (peta, rute, tampilan). Sejauh ini hanya diuji dengan key palsu dan rute palsu.
+- Batasan yang ditandai `shortcut:` di kode: rute tidak dihitung ulang selama perjalanan; order yang dilewati semua driver menunggu sampai kedaluwarsa; jeda 60 detik untuk rute yang gagal disimpan di memori proses (hilang saat restart).
+- Rute Google dihitung di luar transaksi. Rute yang gagal (tanpa key, ditolak Google, jaringan) hanya melewati order itu dan dicatat lewat `logging` di terminal Streamlit, sehingga halaman Driver tidak error.
+
+**Peran 1:** halaman Driver (`pages/6_Driver.py`), kolom berat per porsi di form menu, B1, B6.
+
+**Peran 3:** alur antar di `order_service` (`create_order` dengan lokasi, `terima_tawaran`, `batalkan_tugas`, `selesaikan_antar`, aturan batal, `verify_pickup` dua jalur, `get_tugas_aktif`), role `driver` + `require_login(*roles)`, lokasi toko dan form antar di halaman 4 & 5, `expire_outdated()` untuk status `ditugaskan`, test integrasi, B7.
+
+**Perlu disepakati tim:** angka poin, ongkir (flat Rp5.000 atau per km), siapa yang menandai pengantaran selesai (usulan: driver), nasib order yang dilewati semua driver, dan driver yang telat sampai ke merchant.
+
+Temuan review di luar Peran 2 (perlu koordinasi dengan pemiliknya):
+- **B1 (Peran 1):** `add_daily_record` tidak menangkap `sqlite3.IntegrityError` untuk tanggal duplikat → halaman crash. Ubah jadi `ValueError`.
+- **B6 (Peran 1):** halaman 1 & 2 belum memakai `require_login()` — masih dropdown "pilih merchant", customer dan driver bisa mengedit menu merchant. Juga: navigasi sidebar palsu (markdown), `get_merchants()` duplikat, `st.success` + `st.rerun()` membuat pesan sukses hilang, `use_container_width` deprecated.
+- **B7 (Peran 3):** tampilkan `get_rekomendasi_produksi()` di form listing; pengecekan `harga_normal is not None` di `listing_service` sudah tidak perlu.
+- **Peran 3:** Food Impact Tracker belum ada sama sekali.
+- `requirements.txt` tersimpan UTF-16 (hasil `pip freeze` di PowerShell) dan berisi 52 paket hasil freeze penuh.
