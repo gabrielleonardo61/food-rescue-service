@@ -34,6 +34,14 @@ def rute_palsu(monkeypatch):
     return panggilan
 
 
+def terima_pendaftaran(conn, driver_id, kuartal="2026-Q4", status="diterima"):
+    conn.execute(
+        "INSERT INTO pendaftaran (user_id, role_diajukan, kuartal, data, status, "
+        "alasan, waktu) VALUES (?, 'driver', ?, '{}', ?, ?, '2026-10-01T09:00:00')",
+        (driver_id, kuartal, status, "[]" if status == "diterima" else '["x"]'),
+    )
+
+
 @pytest.fixture
 def db(rute_palsu):
     conn = sqlite3.connect(":memory:")
@@ -53,6 +61,8 @@ def db(rute_palsu):
             "VALUES (?, ?, ?, 'h', ?, ?)",
             (uid, nama, f"{uid}@x.id", role, alamat),
         )
+    for driver_id in (DRIVER_A, DRIVER_B):
+        terima_pendaftaran(conn, driver_id)
     conn.execute(
         "INSERT INTO food_items (id, merchant_id, nama_menu, kategori, berat_gram) "
         "VALUES (1, 1, 'Nasi Padang', 'makanan berat', 400)"
@@ -511,3 +521,30 @@ def test_sanksi_gagal_terkirim_untuk_driver(db):
     order = pesan_antar(db, BUDI)
     poin_service.catat_poin(db, DRIVER_A, "antar_gagal_terkirim", order)
     assert poin_service._poin(db, DRIVER_A) == 90
+
+
+@pytest.mark.parametrize(
+    "pendaftaran",
+    [
+        [],  # belum pernah mendaftar
+        [("2026-Q4", "ditolak")],
+        [("2026-Q3", "diterima"), ("2026-Q4", "ditolak")],  # pengajuan terakhir ditolak
+    ],
+)
+def test_hanya_driver_yang_diterima_ditawari_order(db, pendaftaran):
+    db.execute("DELETE FROM pendaftaran WHERE user_id = ?", (DRIVER_A,))
+    for kuartal, status in pendaftaran:
+        terima_pendaftaran(db, DRIVER_A, kuartal, status)
+    order = pesan_antar(db, BUDI)
+
+    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
+
+
+def test_driver_ditolak_lalu_diterima_kuartal_berikutnya_ditawari(db):
+    db.execute("DELETE FROM pendaftaran WHERE user_id = ?", (DRIVER_A,))
+    terima_pendaftaran(db, DRIVER_A, "2026-Q3", "ditolak")
+    terima_pendaftaran(db, DRIVER_A, "2026-Q4", "diterima")
+    order = pesan_antar(db, BUDI)
+
+    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == order
