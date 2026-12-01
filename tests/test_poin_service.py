@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from database.connection import SCHEMA_PATH
-from services import lokasi_service, poin_service
+from services import beranda_service, lokasi_service, poin_service, statistik_service
 
 RUTE = {
     "jarak_meter": 4600,
@@ -375,6 +375,14 @@ def test_rute_gagal_tidak_dicoba_ulang_dalam_semenit(db, monkeypatch):
     assert len(panggilan) == 1
 
 
+def test_catatan_rute_gagal_yang_sudah_lewat_jeda_dibersihkan(db):
+    sekarang = time.monotonic()
+    poin_service._gagal[(998, 998)] = sekarang + 60  # masih dalam jeda
+    poin_service._gagal[(999, 999)] = sekarang - 1  # jeda sudah lewat
+    poin_service.bagikan_tawaran(db)
+    assert list(poin_service._gagal) == [(998, 998)]
+
+
 def test_order_batal_saat_rute_dihitung_tidak_jadi_ditawarkan(db, monkeypatch):
     order = pesan_antar(db, BUDI)
 
@@ -700,3 +708,34 @@ def test_dua_thread_membagikan_bersamaan_google_dipanggil_sekali(
     conn = connection.get_connection()
     assert conn.execute("SELECT COUNT(*) FROM tawaran").fetchone()[0] == 1
     conn.close()
+
+
+def test_query_rutin_memakai_indeks(db):
+    """Putaran tawaran (tiap 5 detik), statistik driver, dan beranda tidak membaca
+    seluruh tabel yang terus bertambah."""
+    pesan_antar(db, BUDI)  # order menunggu, jadi _driver_terbaik ikut berjalan
+    perintah = []
+    db.set_trace_callback(perintah.append)
+    poin_service.bagikan_tawaran(db)
+    statistik_service.get_statistik_driver(DRIVER_A, db)
+    beranda_service.get_beranda(BUDI, -6.2, 106.8, conn=db)
+    db.set_trace_callback(None)
+
+    rencana = " ".join(
+        baris[3]
+        for sql in perintah
+        if sql.split()[0].upper() in ("SELECT", "UPDATE", "INSERT")
+        # Python lama mengirim SQL dengan "?" ke trace; rencananya tidak bergantung nilai
+        for baris in db.execute("EXPLAIN QUERY PLAN " + sql, [None] * sql.count("?"))
+    )
+    for indeks in (
+        "users_per_role",
+        "listings_per_status",
+        "orders_per_status",
+        "orders_per_driver",
+        "orders_per_customer",
+        "riwayat_poin_per_user",
+        "riwayat_poin_per_order",
+        "tawaran_per_status",
+    ):
+        assert f"INDEX {indeks}" in rencana

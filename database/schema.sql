@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS users (
     alamat TEXT                           -- lokasi merchant (tempat ambil/jemput)
 );
 
+-- calon driver dicari per role di setiap putaran pembagian tawaran
+CREATE INDEX IF NOT EXISTS users_per_role ON users (role);
+
 CREATE TABLE IF NOT EXISTS food_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     merchant_id INTEGER NOT NULL,
@@ -42,6 +45,9 @@ CREATE TABLE IF NOT EXISTS listings (
     status TEXT NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'habis', 'kedaluwarsa')),
     FOREIGN KEY (food_item_id) REFERENCES food_items(id)
 );
+
+-- beranda dan daftar listing hanya membaca listing aktif
+CREATE INDEX IF NOT EXISTS listings_per_status ON listings (status);
 
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,6 +84,11 @@ CREATE TABLE IF NOT EXISTS orders (
     CHECK (status NOT IN ('pending', 'dikonfirmasi') OR driver_id IS NULL)
 );
 
+-- dibaca di setiap putaran pembagian tawaran (tiap 5 detik), statistik driver, dan beranda
+CREATE INDEX IF NOT EXISTS orders_per_status ON orders (status);
+CREATE INDEX IF NOT EXISTS orders_per_driver ON orders (driver_id);
+CREATE INDEX IF NOT EXISTS orders_per_customer ON orders (customer_id);
+
 -- Satu-satunya sumber Poin Pengantaran: poin = 100 + SUM(perubahan) per user.
 -- Sengaja tidak disimpan di users, supaya tidak ikut ke objek User di halaman;
 -- hanya services/poin_service.py yang membacanya.
@@ -91,6 +102,10 @@ CREATE TABLE IF NOT EXISTS riwayat_poin (
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (order_id) REFERENCES orders(id)
 );
+
+-- poin dihitung per user dan sanksi telat dicek per order di setiap putaran
+CREATE INDEX IF NOT EXISTS riwayat_poin_per_user ON riwayat_poin (user_id);
+CREATE INDEX IF NOT EXISTS riwayat_poin_per_order ON riwayat_poin (order_id);
 
 -- Lokasi toko merchant dan posisi terakhir driver. Driver dianggap online selama
 -- posisinya diperbarui dalam 2 menit terakhir (lihat services/poin_service.py).
@@ -126,6 +141,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS tawaran_aktif_per_order ON tawaran (order_id)
     WHERE status = 'aktif';
 CREATE UNIQUE INDEX IF NOT EXISTS tawaran_aktif_per_driver ON tawaran (driver_id)
     WHERE status = 'aktif';
+-- tawaran aktif dicari di setiap putaran pembagian
+CREATE INDEX IF NOT EXISTS tawaran_per_status ON tawaran (status);
 
 -- Token Firebase Cloud Messaging per HP untuk notifikasi push. Satu user boleh punya
 -- beberapa HP; HP yang dipakai login akun lain cukup memindahkan user_id-nya.

@@ -164,10 +164,7 @@ def status_akun(user_id: int, conn=None) -> str:
     conn = conn or get_connection()
     try:
         row = conn.execute(
-            """SELECT u.role,
-                      (SELECT p.status FROM pendaftaran p WHERE p.user_id = u.id
-                       ORDER BY p.id DESC LIMIT 1)
-               FROM users u WHERE u.id = ?""",
+            f"SELECT u.role, {status_terakhir_sql('u.id')} FROM users u WHERE u.id = ?",
             (user_id,),
         ).fetchone()
     finally:
@@ -179,6 +176,19 @@ def status_akun(user_id: int, conn=None) -> str:
     if role == "customer" or status == "diterima":
         return "aktif"
     return status or "belum_mendaftar"
+
+
+def status_terakhir_sql(kolom_user: str) -> str:
+    """Ekspresi SQL status pengajuan terakhir user (NULL jika belum mendaftar).
+
+    Satu-satunya tempat aturan ini; dipakai juga poin_service (driver yang boleh
+    ditawari) dan beranda_service (merchant yang listingnya tampil). kolom_user
+    selalu nama kolom dari kode kita, bukan input pengguna.
+    """
+    return (
+        f"(SELECT p.status FROM pendaftaran p WHERE p.user_id = {kolom_user} "
+        "ORDER BY p.id DESC LIMIT 1)"
+    )
 
 
 def _sekarang() -> datetime:
