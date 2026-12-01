@@ -265,7 +265,7 @@ function baris(jenis, judul, alamat, leg) {
 }
 
 function isiTawaran(inst, t) {
-  inst.uang.textContent = rupiah(t.ongkir);
+  inst.uang.textContent = rupiah(t.pendapatan);
   inst.total.textContent = `${jarak(t.jarak_meter)} · ${durasi(t.durasi_detik)}`;
   const [keMerchant, keCustomer] = t.legs;
   inst.ruas.replaceChildren(

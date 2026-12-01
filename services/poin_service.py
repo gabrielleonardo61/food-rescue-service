@@ -11,14 +11,18 @@ from datetime import datetime, timedelta
 import requests
 
 from database.connection import get_connection
-from services import lokasi_service
+from services import lokasi_service, ongkir_service
 
 _log = logging.getLogger(__name__)
 
 _POIN_AWAL = 100  # sekaligus batas atas; poin = 100 + SUM(riwayat_poin.perubahan)
-_BATAS_POIN_RENDAH = 50  # order customer di bawah ini ditawarkan paling akhir
-_DURASI_TAWARAN = timedelta(minutes=2)
+_DURASI_TAWARAN = timedelta(seconds=30)
 _BATAS_ONLINE = timedelta(minutes=2)  # driver online jika posisinya baru diperbarui
+_BATAS_TANPA_DRIVER = timedelta(minutes=5)  # sejak merchant konfirmasi, lalu batal
+_JEDA_SALAH_PENCET = timedelta(minutes=5)  # customer batal sejak driver ditugaskan
+_BATAS_JARAK_METER = 20_000  # rute driver -> merchant -> customer
+_DETIK_PER_KM_KE_MERCHANT = 180  # batas waktu driver sampai merchant: 3 menit/km
+_MIN_KE_MERCHANT = timedelta(minutes=10)
 _JEDA_GAGAL_DETIK = 60  # pasangan order-driver yang rutenya gagal tidak dicoba ulang
 
 # (order_id, driver_id) -> waktu monotonic kapan boleh dicoba lagi.
@@ -28,12 +32,14 @@ _gagal: dict[tuple[int, int], float] = {}
 
 # Kunci = `kejadian` di catat_poin().
 _ATURAN_POIN = {
-    "pesanan_selesai": 2,  # customer, ambil maupun antar
-    "antar_selesai": 2,  # driver
-    "customer_batal_ditugaskan": -10,
-    "customer_batal_diantar": -20,
-    "driver_batal_ditugaskan": -10,
-    "driver_batal_diantar": -25,
+    "pesanan_selesai": 10,  # customer, hanya pesanan antar
+    "antar_selesai": 10,  # driver, terkirim di titik antar (walau telat ke merchant)
+    "antar_gagal_terkirim": -10,  # driver, ditandai terkirim di luar titik antar
+    "customer_batal_ditugaskan": -5,  # driver menuju merchant
+    "customer_batal_diantar": -5,  # driver menuju customer
+    "driver_batal_ditugaskan": -10,  # sebelum mengambil makanan
+    "driver_batal_diantar": -15,  # setelah mengambil makanan
+    "driver_telat": -5,  # dicatat sistem, lihat _hukum_driver_telat
 }
 
 # Order antar yang sedang menunggu driver; parameter: waktu sekarang.
@@ -66,10 +72,27 @@ def catat_poin(
     """Terapkan _ATURAN_POIN[kejadian] ke poin user dan catat di riwayat_poin.
 
     Tidak commit: dipanggil di dalam transaction() milik order_service, supaya
-    status pesanan dan poin berubah bersama.
+    status pesanan dan poin berubah bersama. Tidak mencatat apa pun untuk
+    pesanan_selesai pada pesanan ambil sendiri, dan untuk customer yang batal dalam
+    5 menit sejak driver ditugaskan (jeda salah pencet).
     """
     if kejadian not in _ATURAN_POIN:
         raise ValueError(f"kejadian tidak dikenal: {kejadian!r}")
+    order = conn.execute(
+        "SELECT metode, waktu_ditugaskan FROM orders WHERE id = ?", (order_id,)
+    ).fetchone()
+    if order is None:
+        raise ValueError(f"order tidak ditemukan: {order_id}")
+    metode, waktu_ditugaskan = order[0], order[1]
+    if kejadian == "pesanan_selesai" and metode == "ambil":
+        return
+    if (
+        kejadian.startswith("customer_batal")
+        and waktu_ditugaskan
+        and datetime.now() - datetime.fromisoformat(waktu_ditugaskan)
+        < _JEDA_SALAH_PENCET
+    ):
+        return
     lama = _poin(conn, user_id)
     baru = min(_POIN_AWAL, max(0, lama + _ATURAN_POIN[kejadian]))
     conn.execute(
@@ -84,8 +107,9 @@ def get_tawaran(driver_id: int, conn=None) -> dict | None:
 
     Membagikan tawaran yang tertunda lebih dulu. Isi: id, order_id, sisa_detik,
     batas_detik, nama_menu, kategori, jumlah, berat_total_gram (None jika merchant
-    belum mengisi berat), nama_merchant, alamat_merchant, alamat_antar, ongkir,
-    jarak_meter, durasi_detik, legs, titik (lat/lng driver, merchant, customer).
+    belum mengisi berat), nama_merchant, alamat_merchant, alamat_antar, pendapatan
+    (bagian driver dari ongkir), jarak_meter, durasi_detik, legs, titik (lat/lng
+    driver, merchant, customer).
     """
     own_conn = conn is None
     conn = conn or get_connection()
@@ -116,7 +140,7 @@ def get_tawaran(driver_id: int, conn=None) -> dict | None:
         "nama_merchant": row["nama_merchant"],
         "alamat_merchant": row["alamat_merchant"],
         "alamat_antar": row["alamat_antar"],
-        "ongkir": row["ongkir"],
+        "pendapatan": ongkir_service.pendapatan_driver(row["ongkir"]),
         "jarak_meter": row["jarak_meter"],
         "durasi_detik": row["durasi_detik"],
         "legs": json.loads(row["rute"]),
@@ -210,22 +234,27 @@ def get_rute_tugas(driver_id: int, conn=None) -> dict | None:
 
 
 def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
-    """Hentikan tawaran basi, lalu tawarkan tiap order yang menunggu ke driver terbaik.
+    """Batalkan order tanpa driver, beri sanksi driver telat, hentikan tawaran basi,
+    lalu tawarkan tiap order yang menunggu ke driver terbaik.
 
     Pasangan order-driver dipilih di dalam transaksi, tetapi rute dihitung di luar
     transaksi supaya panggilan Google tidak menahan kunci tulis database. Rute yang
-    gagal hanya melewati order itu; order lain tetap dibagikan.
+    gagal hanya melewati order itu; order lain tetap dibagikan. Driver yang rutenya
+    lebih dari 20 km dicatat 'terlalu_jauh' dan tidak ditawari order itu lagi.
     """
     sekarang = datetime.now()
     with conn:
+        _batalkan_tanpa_driver(conn, sekarang)
+        _hukum_driver_telat(conn, sekarang)
         conn.execute(
             f"""UPDATE tawaran SET status = 'kedaluwarsa'
                 WHERE status = 'aktif'
                   AND (waktu <= ? OR order_id NOT IN ({_ORDER_MENUNGGU}))""",
             (_teks(sekarang - _DURASI_TAWARAN), _teks(sekarang)),
         )
-        # Order customer berpoin rendah paling akhir; sisanya yang paling lama menunggu.
-        # Order tanpa lokasi toko merchant dilewati karena rutenya tidak bisa dihitung.
+        # Order customer berpoin tertinggi lebih dulu; jika sama, yang lebih dulu
+        # dikonfirmasi. Order tanpa lokasi toko dilewati karena rutenya tidak bisa
+        # dihitung.
         orders = conn.execute(
             f"""SELECT o.id, o.lat_antar, o.lng_antar,
                        lm.lat AS lat_merchant, lm.lng AS lng_merchant
@@ -235,8 +264,8 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
                 JOIN lokasi_user lm ON lm.user_id = fi.merchant_id
                 WHERE o.id IN ({_ORDER_MENUNGGU})
                   AND o.id NOT IN (SELECT order_id FROM tawaran WHERE status = 'aktif')
-                ORDER BY {_poin_sql("o.customer_id")} < ?, o.waktu_konfirmasi""",
-            (_teks(sekarang), _BATAS_POIN_RENDAH),
+                ORDER BY {_poin_sql("o.customer_id")} DESC, o.waktu_konfirmasi, o.id""",
+            (_teks(sekarang),),
         ).fetchall()
         rencana, dipilih = [], []
         for order in orders:
@@ -261,18 +290,20 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
             _gagal[kunci] = time.monotonic() + _JEDA_GAGAL_DETIK
             _log.warning("Rute order %s untuk driver %s gagal: %s", *kunci, error)
             continue
+        jauh = rute["jarak_meter"] > _BATAS_JARAK_METER
         # Keadaan bisa berubah selama rute dihitung, jadi syaratnya dicek ulang di sini.
         with conn:
             try:
                 conn.execute(
-                    f"""INSERT INTO tawaran
-                        (order_id, driver_id, waktu, jarak_meter, durasi_detik, rute)
-                        SELECT ?, ?, ?, ?, ?, ?
+                    f"""INSERT INTO tawaran (order_id, driver_id, status, waktu,
+                                             jarak_meter, durasi_detik, rute)
+                        SELECT ?, ?, ?, ?, ?, ?, ?
                         WHERE ? IN ({_ORDER_MENUNGGU})
                           AND ? NOT IN (SELECT driver_id FROM orders
                                         WHERE status IN ('ditugaskan', 'diantar'))""",
                     (
                         *kunci,
+                        "terlalu_jauh" if jauh else "aktif",
                         _teks(datetime.now()),
                         rute["jarak_meter"],
                         rute["durasi_detik"],
@@ -286,6 +317,63 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
                 pass  # halaman driver lain baru saja menawarkan order atau driver ini
 
 
+def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> None:
+    """Order antar yang 5 menit sejak dikonfirmasi belum mendapat driver menjadi
+    'kedaluwarsa' (pesan untuk customer: sedang tidak ada driver), stok kembali ke
+    listing, tanpa sanksi.
+
+    Satu-satunya perubahan status pesanan di luar order_service: ini hasil pembagian
+    tawaran, bukan aksi pengguna. Tawaran aktifnya berakhir di _bagikan_tawaran.
+    """
+    tanpa_driver = conn.execute(
+        f"""SELECT id FROM orders WHERE id IN ({_ORDER_MENUNGGU})
+            AND waktu_konfirmasi <= ?""",
+        (_teks(sekarang), _teks(sekarang - _BATAS_TANPA_DRIVER)),
+    ).fetchall()
+    for (order_id,) in tanpa_driver:
+        conn.execute(
+            "UPDATE orders SET status = 'kedaluwarsa' WHERE id = ?", (order_id,)
+        )
+        conn.execute(
+            """UPDATE listings
+               SET stok = stok + (SELECT jumlah FROM orders WHERE id = ?),
+                   status = 'aktif'
+               WHERE id = (SELECT listing_id FROM orders WHERE id = ?)""",
+            (order_id, order_id),
+        )
+
+
+def _hukum_driver_telat(conn: sqlite3.Connection, sekarang: datetime) -> None:
+    """Sanksi sekali per order untuk driver yang belum diverifikasi merchant (status
+    'diantar') setelah 3 menit per km rute ke merchant, minimal 10 menit, sejak
+    menerima order. Pengantaran tetap berlanjut.
+    """
+    orders = conn.execute(
+        """SELECT o.id, o.driver_id, o.waktu_ditugaskan, o.waktu_diantar, t.rute
+           FROM orders o
+           JOIN tawaran t ON t.order_id = o.id AND t.driver_id = o.driver_id
+                         AND t.status = 'diterima'
+           WHERE o.status IN ('ditugaskan', 'diantar')
+             AND o.waktu_ditugaskan IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM riwayat_poin r
+                             WHERE r.order_id = o.id AND r.alasan = 'driver_telat')"""
+    ).fetchall()
+    for order in orders:
+        legs = json.loads(order["rute"])
+        jarak = legs[0]["jarak_meter"] if legs else 0
+        batas = max(
+            _MIN_KE_MERCHANT,
+            timedelta(seconds=jarak * _DETIK_PER_KM_KE_MERCHANT / 1000),
+        )
+        tiba = (
+            datetime.fromisoformat(order["waktu_diantar"])
+            if order["waktu_diantar"]
+            else sekarang
+        )
+        if tiba - datetime.fromisoformat(order["waktu_ditugaskan"]) > batas:
+            catat_poin(conn, order["driver_id"], "driver_telat", order["id"])
+
+
 def _driver_terbaik(
     conn: sqlite3.Connection, order_id: int, sekarang: datetime, kecuali: list[int]
 ) -> sqlite3.Row | None:
@@ -294,8 +382,6 @@ def _driver_terbaik(
     Poin tertinggi didahulukan; jika sama, yang paling lama tidak mendapat order.
     `kecuali`: driver yang sudah dipilih untuk order lain di putaran yang sama.
     """
-    # shortcut: order yang dilewati semua driver menunggu sampai kedaluwarsa;
-    # tambahkan putaran tawaran kedua jika itu sering terjadi.
     return conn.execute(
         f"""SELECT u.id, ld.lat, ld.lng
             FROM users u JOIN lokasi_user ld ON ld.user_id = u.id

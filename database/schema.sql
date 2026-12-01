@@ -102,14 +102,16 @@ CREATE TABLE IF NOT EXISTS lokasi_user (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Notifikasi order: satu order ditawarkan ke satu driver selama 2 menit.
+-- Notifikasi order: satu order ditawarkan ke satu driver selama 30 detik.
 -- Order yang dilewati atau tidak direspons tidak ditawarkan lagi ke driver yang sama.
+-- terlalu_jauh: rute driver -> merchant -> customer lebih dari 20 km, tidak pernah tampil
+-- ke driver; dicatat supaya rutenya tidak dihitung ulang ke Google.
 CREATE TABLE IF NOT EXISTS tawaran (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id INTEGER NOT NULL,
     driver_id INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'aktif'
-        CHECK (status IN ('aktif', 'diterima', 'dilewati', 'kedaluwarsa')),
+        CHECK (status IN ('aktif', 'diterima', 'dilewati', 'kedaluwarsa', 'terlalu_jauh')),
     waktu DATETIME NOT NULL,              -- saat ditawarkan
     jarak_meter INTEGER NOT NULL CHECK (jarak_meter >= 0),   -- driver -> merchant -> customer
     durasi_detik INTEGER NOT NULL CHECK (durasi_detik >= 0),
