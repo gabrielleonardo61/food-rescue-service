@@ -1,6 +1,6 @@
 -- database/schema.sql
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 2;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
+PRAGMA user_version = 3;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS orders (
     jumlah INTEGER NOT NULL CHECK (jumlah >= 1),
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'dikonfirmasi', 'ditugaskan', 'diantar',
-                          'selesai', 'dibatalkan', 'kedaluwarsa')),
+                          'selesai', 'dibatalkan', 'kedaluwarsa', 'gagal_terkirim')),
     sudah_diverifikasi BOOLEAN NOT NULL DEFAULT 0,
     pickup_code TEXT UNIQUE,              -- NULL saat pending, diisi saat dikonfirmasi
     waktu_pesan DATETIME NOT NULL,
@@ -72,8 +72,9 @@ CREATE TABLE IF NOT EXISTS orders (
                                 AND lng_antar IS NULL AND ongkir = 0 AND driver_id IS NULL)),
     CHECK (metode = 'ambil' OR (alamat_antar IS NOT NULL AND trim(alamat_antar) != ''
                                 AND lat_antar IS NOT NULL AND lng_antar IS NOT NULL)),
-    -- driver tercatat sejak mengambil tugas, jadi dua status ini hanya ada di pesanan antar
-    CHECK (status NOT IN ('ditugaskan', 'diantar') OR driver_id IS NOT NULL),
+    -- driver tercatat sejak mengambil tugas, jadi status ini hanya ada di pesanan antar;
+    -- gagal_terkirim: driver menandai terkirim di luar toleransi titik antar
+    CHECK (status NOT IN ('ditugaskan', 'diantar', 'gagal_terkirim') OR driver_id IS NOT NULL),
     CHECK (status NOT IN ('pending', 'dikonfirmasi') OR driver_id IS NULL)
 );
 
@@ -123,3 +124,31 @@ CREATE UNIQUE INDEX IF NOT EXISTS tawaran_aktif_per_order ON tawaran (order_id)
     WHERE status = 'aktif';
 CREATE UNIQUE INDEX IF NOT EXISTS tawaran_aktif_per_driver ON tawaran (driver_id)
     WHERE status = 'aktif';
+
+-- Token Firebase Cloud Messaging per HP untuk notifikasi push. Satu user boleh punya
+-- beberapa HP; HP yang dipakai login akun lain cukup memindahkan user_id-nya.
+CREATE TABLE IF NOT EXISTS perangkat (
+    token TEXT NOT NULL PRIMARY KEY CHECK (trim(token) != ''),
+    user_id INTEGER NOT NULL,
+    diperbarui DATETIME NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Pendaftaran merchant/driver lewat form yang dinilai otomatis (services/pendaftaran_service.py).
+-- Hanya dibuka 14 hari pertama tiap kuartal; satu pengajuan per user per kuartal, jadi yang
+-- ditolak baru bisa mengajukan lagi di kuartal berikutnya. Status akun = pengajuan terakhir.
+CREATE TABLE IF NOT EXISTS pendaftaran (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    role_diajukan TEXT NOT NULL CHECK (role_diajukan IN ('merchant', 'driver')),
+    kuartal TEXT NOT NULL CHECK (kuartal GLOB '[0-9][0-9][0-9][0-9]-Q[1-4]'),  -- 2027-Q1
+    data TEXT NOT NULL CHECK (json_valid(data) AND json_type(data) = 'object'),  -- isi form
+    status TEXT NOT NULL CHECK (status IN ('diterima', 'ditolak')),
+    alasan TEXT NOT NULL DEFAULT '[]'     -- JSON array alasan penolakan
+        CHECK (json_valid(alasan) AND json_type(alasan) = 'array'),
+    waktu DATETIME NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    UNIQUE (user_id, kuartal),
+    -- ditolak selalu punya alasan, diterima tidak
+    CHECK ((status = 'diterima') = (json_array_length(alasan) = 0))
+);

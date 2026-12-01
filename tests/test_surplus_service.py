@@ -190,6 +190,7 @@ def test_schema_menerima_pesanan_ambil_dan_antar(conn_pesanan):
         (*ANTAR, 5000, None, "dikonfirmasi"),
         (*ANTAR, 5000, 2, "diantar"),
         (*ANTAR, 5000, 2, "dibatalkan"),  # driver tetap tercatat
+        (*ANTAR, 5000, 2, "gagal_terkirim"),
     ]:
         conn_pesanan.execute(PESANAN, args)
 
@@ -207,6 +208,8 @@ def test_schema_menerima_pesanan_ambil_dan_antar(conn_pesanan):
         ("ambil", None, None, None, 0, 2, "selesai"),  # ambil + driver
         ("ambil", None, None, None, 0, None, "diantar"),  # status khusus antar
         (*ANTAR, 5000, None, "ditugaskan"),  # wajib ada driver
+        (*ANTAR, 5000, None, "gagal_terkirim"),  # wajib ada driver
+        ("ambil", None, None, None, 0, None, "gagal_terkirim"),  # status khusus antar
         (*ANTAR, 5000, 2, "dikonfirmasi"),  # driver belum boleh ada
         (*ANTAR, -1, None, "pending"),  # ongkir negatif
         ("kirim", None, None, None, 0, None, "pending"),  # metode tidak dikenal
@@ -267,3 +270,52 @@ def test_model_food_item_cocok_dengan_tabel(conn):
     assert (
         FoodItem(**dict(row)).berat_gram == 250
     )  # gagal jika kolom tabel != field model
+
+
+PENDAFTARAN = (
+    "INSERT INTO pendaftaran (user_id, role_diajukan, kuartal, data, status, alasan, "
+    "waktu) VALUES (?, ?, ?, ?, ?, ?, '2027-01-02T09:00:00')"
+)
+
+
+def test_schema_menerima_pendaftaran_diterima_dan_ditolak(conn):
+    conn.execute(PENDAFTARAN, (1, "merchant", "2027-Q1", '{"a": 1}', "diterima", "[]"))
+    conn.execute(PENDAFTARAN, (1, "merchant", "2027-Q2", "{}", "ditolak", '["x"]'))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (1, "customer", "2027-Q1", "{}", "diterima", "[]"),  # customer tidak mendaftar
+        (1, "driver", "2027-Q1", "{}", "menunggu", "[]"),  # status tidak dikenal
+        (1, "driver", "2027-Q5", "{}", "diterima", "[]"),  # kuartal tidak sah
+        (1, "driver", "2027-1", "{}", "diterima", "[]"),
+        (1, "driver", "2027-Q1", "bukan json", "diterima", "[]"),
+        (1, "driver", "2027-Q1", "[]", "diterima", "[]"),  # isi form harus objek
+        (1, "driver", "2027-Q1", "{}", "diterima", '["x"]'),  # diterima tanpa alasan
+        (1, "driver", "2027-Q1", "{}", "ditolak", "[]"),  # ditolak wajib beralasan
+        (1, "driver", "2027-Q1", "{}", "ditolak", '"x"'),  # alasan harus array
+        (99, "driver", "2027-Q1", "{}", "diterima", "[]"),  # user tidak ada
+    ],
+)
+def test_schema_menolak_pendaftaran_tidak_valid(conn, args):
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(PENDAFTARAN, args)
+
+
+def test_schema_satu_pendaftaran_per_user_per_kuartal(conn):
+    conn.execute(PENDAFTARAN, (1, "driver", "2027-Q1", "{}", "ditolak", '["x"]'))
+    with pytest.raises(sqlite3.IntegrityError):  # ditolak: tunggu kuartal berikutnya
+        conn.execute(PENDAFTARAN, (1, "driver", "2027-Q1", "{}", "diterima", "[]"))
+    conn.execute(PENDAFTARAN, (1, "driver", "2027-Q2", "{}", "diterima", "[]"))
+
+
+def test_schema_perangkat_token_unik_dan_wajib(conn):
+    tambah = (
+        "INSERT INTO perangkat (token, user_id, diperbarui) VALUES (?, ?, '2027-01-01')"
+    )
+    conn.execute(tambah, ("token-hp-1", 1))
+    conn.execute(tambah, ("token-hp-2", 1))  # satu user, dua HP
+    for args in [("token-hp-1", 1), (None, 1), ("  ", 1), ("token-hp-3", 99)]:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(tambah, args)
