@@ -4,6 +4,7 @@ Jalankan sekali setelah schema.sql dibuat, agar ada data untuk
 testing dashboard, analisis surplus, listing/order, dan pengantaran driver.
 """
 
+import json
 import sqlite3
 import sys
 from datetime import date, datetime, timedelta
@@ -17,6 +18,8 @@ from services.order_service import generate_pickup_code
 def clear_data(conn: sqlite3.Connection) -> None:
     """Kosongkan tabel sebelum isi ulang, supaya seed bisa dijalankan berkali-kali."""
     tables = [
+        "pendaftaran",
+        "perangkat",
         "tawaran",
         "riwayat_poin",
         "lokasi_user",
@@ -32,7 +35,8 @@ def clear_data(conn: sqlite3.Connection) -> None:
 
 
 def seed_users(conn: sqlite3.Connection) -> dict:
-    """Buat 1 merchant, 2 customer, dan 2 driver demo. Password demo: 'password123'."""
+    """Buat 1 merchant, 2 customer, 2 driver, dan 1 calon driver yang ditolak.
+    Password demo: 'password123'."""
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO users (nama, email, password_hash, role, alamat) VALUES (?, ?, ?, ?, ?)",
@@ -70,6 +74,12 @@ def seed_users(conn: sqlite3.Connection) -> dict:
     )
     driver2_id = cur.lastrowid
 
+    cur.execute(
+        "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
+        ("Joko", "driver3@demo.com", hash_password("password123"), "driver"),
+    )
+    driver_ditolak_id = cur.lastrowid
+
     conn.commit()
     return {
         "merchant_id": merchant_id,
@@ -77,6 +87,7 @@ def seed_users(conn: sqlite3.Connection) -> dict:
         "customer2_id": customer2_id,
         "driver1_id": driver1_id,
         "driver2_id": driver2_id,
+        "driver_ditolak_id": driver_ditolak_id,
     }
 
 
@@ -245,6 +256,89 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
     conn.commit()
 
 
+def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
+    """Pendaftaran di periode kuartal ini: merchant dan kedua driver diterima, Joko
+    ditolak (SIM kedaluwarsa, motor terlalu tua), jadi baru bisa daftar kuartal depan.
+    Tanggal dokumen dihitung dari hari ini supaya tetap berlaku kapan pun seed dijalankan.
+    """
+    hari_ini = date.today()
+    awal_kuartal = date(hari_ini.year, (hari_ini.month - 1) // 3 * 3 + 1, 1)
+    kuartal = f"{hari_ini.year}-Q{(hari_ini.month - 1) // 3 + 1}"
+    waktu = f"{awal_kuartal.isoformat()}T09:00:00"  # hari pertama periode pendaftaran
+    berlaku = (hari_ini + timedelta(days=730)).isoformat()
+
+    def driver(tanggal_lahir, no_hp, plat, sim_sampai, tahun_motor):
+        return {
+            "tanggal_lahir": tanggal_lahir,
+            "no_hp": no_hp,
+            "no_sim": "1234-5678-9012",
+            "sim_berlaku_sampai": sim_sampai,
+            "plat_nomor": plat,
+            "stnk_berlaku_sampai": berlaku,
+            "tahun_motor": tahun_motor,
+            "setuju_sk": True,
+        }
+
+    merchant = {
+        "nama_usaha": "Warung Bu Sari",
+        "jenis_usaha": "makanan",
+        "alamat": "Jl. Kenanga No. 12, Gambir",
+        "lat": -6.1754,
+        "lng": 106.8272,
+        "jam_buka": "08:00",
+        "jam_tutup": "21:00",
+        "nib": "1234567890123",
+        "pernyataan_keamanan_pangan": True,
+        "no_hp": "081234567801",
+        "setuju_sk": True,
+    }
+    tahun = hari_ini.year
+    pengajuan = [
+        (users["merchant_id"], "merchant", merchant, []),
+        (
+            users["driver1_id"],
+            "driver",
+            driver("1995-04-12", "081234567802", "B 1234 KJA", berlaku, tahun - 3),
+            [],
+        ),
+        (
+            users["driver2_id"],
+            "driver",
+            driver("1998-09-30", "081234567803", "B 5678 TRN", berlaku, tahun - 6),
+            [],
+        ),
+        (
+            users["driver_ditolak_id"],
+            "driver",
+            driver(
+                "1990-01-05",
+                "081234567804",
+                "B 9012 XYZ",
+                (hari_ini - timedelta(days=30)).isoformat(),
+                tahun - 18,
+            ),
+            ["SIM C sudah tidak berlaku", "Usia motor lebih dari 15 tahun"],
+        ),
+    ]
+    conn.executemany(
+        "INSERT INTO pendaftaran (user_id, role_diajukan, kuartal, data, status, alasan, "
+        "waktu) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                user_id,
+                role,
+                kuartal,
+                json.dumps(data),
+                "ditolak" if alasan else "diterima",
+                json.dumps(alasan),
+                waktu,
+            )
+            for user_id, role, data, alasan in pengajuan
+        ],
+    )
+    conn.commit()
+
+
 def run(reset: bool = False):
     init_db()
     conn = get_connection()
@@ -262,6 +356,7 @@ def run(reset: bool = False):
     listing_id = seed_listings(conn, items["nasi_padang_id"])
     seed_orders(conn, listing_id, users["customer1_id"], users["customer2_id"])
     seed_pengantaran(conn, users, listing_id)
+    seed_pendaftaran(conn, users)
 
     conn.close()
     print("Seed data berhasil dibuat.")

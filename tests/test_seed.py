@@ -1,3 +1,6 @@
+import json
+from datetime import date
+
 import pytest
 
 from database import connection, seed
@@ -93,12 +96,61 @@ def test_seed_reset_bisa_diulang_setelah_ada_tawaran(db_seed, monkeypatch):
     seed.run(reset=True)
     jumlah = {
         tabel: db_seed.execute(f"SELECT COUNT(*) FROM {tabel}").fetchone()[0]
-        for tabel in ["users", "orders", "riwayat_poin", "lokasi_user", "tawaran"]
+        for tabel in [
+            "users",
+            "orders",
+            "riwayat_poin",
+            "lokasi_user",
+            "tawaran",
+            "pendaftaran",
+            "perangkat",
+        ]
     }
     assert jumlah == {
-        "users": 5,
+        "users": 6,
         "orders": 8,
         "riwayat_poin": 4,
         "lokasi_user": 3,
         "tawaran": 0,
+        "pendaftaran": 4,
+        "perangkat": 0,
     }
+
+
+def test_seed_pendaftaran_kuartal_ini(db_seed):
+    hari_ini = date.today()
+    kuartal = f"{hari_ini.year}-Q{(hari_ini.month - 1) // 3 + 1}"
+    hasil = {
+        row["email"]: (row["role_diajukan"], row["status"], json.loads(row["alasan"]))
+        for row in db_seed.execute(
+            "SELECT u.email, p.role_diajukan, p.status, p.alasan, p.kuartal, p.waktu "
+            "FROM pendaftaran p JOIN users u ON u.id = p.user_id"
+        )
+        if row["kuartal"] == kuartal
+        and date.fromisoformat(row["waktu"][:10]).day <= 14  # di dalam periode
+    }
+    assert hasil == {
+        "merchant@demo.com": ("merchant", "diterima", []),
+        "driver1@demo.com": ("driver", "diterima", []),
+        "driver2@demo.com": ("driver", "diterima", []),
+        "driver3@demo.com": (
+            "driver",
+            "ditolak",
+            ["SIM C sudah tidak berlaku", "Usia motor lebih dari 15 tahun"],
+        ),
+    }
+    form_merchant = json.loads(
+        db_seed.execute(
+            "SELECT data FROM pendaftaran WHERE role_diajukan = 'merchant'"
+        ).fetchone()[0]
+    )
+    lokasi = lokasi_service.get_lokasi(user_id(db_seed, "merchant@demo.com"), db_seed)
+    assert (form_merchant["lat"], form_merchant["lng"]) == (
+        lokasi["lat"],
+        lokasi["lng"],
+    )
+
+
+def test_seed_calon_driver_ditolak_tidak_pernah_online(db_seed):
+    joko = user_id(db_seed, "driver3@demo.com")
+    assert lokasi_service.get_lokasi(joko, db_seed) is None
