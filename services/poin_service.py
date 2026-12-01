@@ -5,7 +5,9 @@
 import json
 import logging
 import sqlite3
+import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 import requests
@@ -29,6 +31,16 @@ _JEDA_GAGAL_DETIK = 60  # pasangan order-driver yang rutenya gagal tidak dicoba 
 # shortcut: disimpan di memori proses, hilang saat restart; cukup untuk satu server
 # Streamlit, pindahkan ke tabel jika aplikasi berjalan di beberapa proses.
 _gagal: dict[tuple[int, int], float] = {}
+
+# Satu putaran pembagian dalam satu waktu: penjadwal dan request driver bisa memicu
+# bersamaan, lalu menghitung rute Google yang sama dua kali (ditagih dua kali) dan
+# saling menunggu kunci tulis database; tawaran ganda sendiri sudah dicegah indeks unik.
+# shortcut: kunci hanya berlaku dalam satu proses; jalankan backend dengan
+# satu worker (uvicorn --workers 1), pindah ke kunci database jika butuh lebih.
+_kunci_bagikan = threading.Lock()
+
+# Fungsi pengirim notifikasi push, didaftarkan lewat atur_pengirim_push().
+_pengirim: Callable[[list[dict]], None] | None = None
 
 # Kunci = `kejadian` di catat_poin().
 _ATURAN_POIN = {
@@ -114,7 +126,7 @@ def get_tawaran(driver_id: int, conn=None) -> dict | None:
     own_conn = conn is None
     conn = conn or get_connection()
     try:
-        _bagikan_tawaran(conn)
+        bagikan_tawaran(conn)
         row = conn.execute(
             _SELECT_TAWARAN + " WHERE t.driver_id = ? AND t.status = 'aktif'",
             (driver_id,),
@@ -153,7 +165,7 @@ def get_tawaran(driver_id: int, conn=None) -> dict | None:
 
 
 def lewati_tawaran(driver_id: int, tawaran_id: int, conn=None) -> None:
-    """Driver melewati tawaran; order dibagikan ke driver berikutnya."""
+    """Driver melewati tawaran; order langsung dibagikan ke driver berikutnya."""
     own_conn = conn is None
     conn = conn or get_connection()
     try:
@@ -165,6 +177,7 @@ def lewati_tawaran(driver_id: int, tawaran_id: int, conn=None) -> None:
             )
         if cursor.rowcount == 0:
             raise ValueError("Tawaran sudah tidak berlaku.")
+        bagikan_tawaran(conn)
     finally:
         if own_conn:
             conn.close()
@@ -233,7 +246,48 @@ def get_rute_tugas(driver_id: int, conn=None) -> dict | None:
     }
 
 
-def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
+def atur_pengirim_push(fungsi: Callable[[list[dict]], None] | None) -> None:
+    """Daftarkan fungsi yang mengirim notifikasi push (Peran 3, Firebase).
+
+    Dipanggil sekali saat backend mulai. Fungsi menerima daftar kejadian hasil
+    bagikan_tawaran(); error di dalamnya dicatat dan tidak menggagalkan pembagian.
+    """
+    global _pengirim
+    _pengirim = fungsi
+
+
+def bagikan_tawaran(conn=None) -> list[dict]:
+    """Satu putaran pembagian tawaran; kembalikan kejadian yang perlu diberitahukan.
+
+    Dipanggil penjadwal setiap 5 detik dan oleh order_service setelah merchant
+    mengonfirmasi pesanan antar atau driver membatalkan tugas (di luar transaksi,
+    karena rute dihitung ke Google). get_tawaran() dan lewati_tawaran() juga
+    memanggilnya. Jika putaran lain sedang berjalan, langsung kembali dengan [].
+
+    Setiap kejadian: user_id (penerima), jenis ("tawaran_baru" untuk driver,
+    "tanpa_driver" untuk customer dan merchant), order_id, judul, isi. Tanpa poin.
+    Kejadian juga dikirim ke fungsi dari atur_pengirim_push(), jika ada.
+    """
+    if not _kunci_bagikan.acquire(blocking=False):
+        return []  # putaran lain sedang membagikan
+    own_conn = conn is None
+    conn = conn or get_connection()
+    try:
+        kejadian = _bagikan_tawaran(conn)
+    finally:
+        _kunci_bagikan.release()
+        if own_conn:
+            conn.close()
+    if kejadian and _pengirim is not None:
+        try:
+            _pengirim(kejadian)
+        # push gagal (kode Peran 3, error apa pun) tidak boleh menghentikan pembagian
+        except Exception:  # noqa: BLE001
+            _log.exception("Notifikasi push gagal dikirim")
+    return kejadian
+
+
+def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
     """Batalkan order tanpa driver, beri sanksi driver telat, hentikan tawaran basi,
     lalu tawarkan tiap order yang menunggu ke driver terbaik.
 
@@ -244,7 +298,7 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
     """
     sekarang = datetime.now()
     with conn:
-        _batalkan_tanpa_driver(conn, sekarang)
+        kejadian = _batalkan_tanpa_driver(conn, sekarang)
         _hukum_driver_telat(conn, sekarang)
         conn.execute(
             f"""UPDATE tawaran SET status = 'kedaluwarsa'
@@ -294,7 +348,7 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
         # Keadaan bisa berubah selama rute dihitung, jadi syaratnya dicek ulang di sini.
         with conn:
             try:
-                conn.execute(
+                cursor = conn.execute(
                     f"""INSERT INTO tawaran (order_id, driver_id, status, waktu,
                                              jarak_meter, durasi_detik, rute)
                         SELECT ?, ?, ?, ?, ?, ?, ?
@@ -314,26 +368,47 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> None:
                     ),
                 )
             except sqlite3.IntegrityError:
-                pass  # halaman driver lain baru saja menawarkan order atau driver ini
+                continue  # putaran lain baru saja menawarkan order atau driver ini
+        if cursor.rowcount == 1 and not jauh:
+            kejadian.append(
+                {
+                    "user_id": driver["id"],
+                    "jenis": "tawaran_baru",
+                    "order_id": order["id"],
+                    "judul": "Order baru masuk",
+                    "isi": f"Terima dalam {_DURASI_TAWARAN.seconds} detik sebelum "
+                    "order dialihkan ke driver lain.",
+                }
+            )
+    return kejadian
 
 
-def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> None:
+def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> list[dict]:
     """Order antar yang 5 menit sejak dikonfirmasi belum mendapat driver menjadi
     'kedaluwarsa' (pesan untuk customer: sedang tidak ada driver), stok kembali ke
     listing, tanpa sanksi.
 
     Satu-satunya perubahan status pesanan di luar order_service: ini hasil pembagian
     tawaran, bukan aksi pengguna. Tawaran aktifnya berakhir di _bagikan_tawaran.
+    Kembalikan kejadian untuk customer dan merchant.
     """
     tanpa_driver = conn.execute(
-        f"""SELECT id FROM orders WHERE id IN ({_ORDER_MENUNGGU})
-            AND waktu_konfirmasi <= ?""",
+        f"""SELECT o.id, o.customer_id, fi.merchant_id
+            FROM orders o
+            JOIN listings l ON l.id = o.listing_id
+            JOIN food_items fi ON fi.id = l.food_item_id
+            WHERE o.id IN ({_ORDER_MENUNGGU}) AND o.waktu_konfirmasi <= ?""",
         (_teks(sekarang), _teks(sekarang - _BATAS_TANPA_DRIVER)),
     ).fetchall()
-    for (order_id,) in tanpa_driver:
-        conn.execute(
-            "UPDATE orders SET status = 'kedaluwarsa' WHERE id = ?", (order_id,)
+    kejadian = []
+    for order_id, customer_id, merchant_id in tanpa_driver:
+        cursor = conn.execute(
+            "UPDATE orders SET status = 'kedaluwarsa' "
+            "WHERE id = ? AND status = 'dikonfirmasi' AND driver_id IS NULL",
+            (order_id,),
         )
+        if cursor.rowcount == 0:
+            continue  # sudah diubah proses lain; stok jangan dikembalikan dua kali
         conn.execute(
             """UPDATE listings
                SET stok = stok + (SELECT jumlah FROM orders WHERE id = ?),
@@ -341,6 +416,23 @@ def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> None
                WHERE id = (SELECT listing_id FROM orders WHERE id = ?)""",
             (order_id, order_id),
         )
+        batal = {"jenis": "tanpa_driver", "order_id": order_id}
+        kejadian += [
+            {
+                **batal,
+                "user_id": customer_id,
+                "judul": "Pesanan dibatalkan",
+                "isi": "Sedang tidak ada driver, coba lagi beberapa saat kemudian.",
+            },
+            {
+                **batal,
+                "user_id": merchant_id,
+                "judul": "Pesanan dibatalkan",
+                "isi": f"Pesanan #{order_id} batal karena tidak ada driver. "
+                "Stok sudah dikembalikan.",
+            },
+        ]
+    return kejadian
 
 
 def _hukum_driver_telat(conn: sqlite3.Connection, sekarang: datetime) -> None:
