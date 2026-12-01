@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 import requests
 
 from database.connection import get_connection
-from services import lokasi_service, ongkir_service
+from services import lokasi_service, ongkir_service, pendaftaran_service
 
 _log = logging.getLogger(__name__)
 
@@ -328,6 +328,11 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
                 rencana.append((order, driver))
                 dipilih.append(driver["id"])
 
+    # Catatan rute gagal yang jedanya sudah lewat tidak dibutuhkan lagi.
+    jam = time.monotonic()
+    for kunci in [k for k, boleh_lagi in _gagal.items() if boleh_lagi <= jam]:
+        del _gagal[kunci]
+
     for order, driver in rencana:
         kunci = (order["id"], driver["id"])
         if time.monotonic() < _gagal.get(kunci, 0):
@@ -478,9 +483,7 @@ def _driver_terbaik(
         f"""SELECT u.id, ld.lat, ld.lng
             FROM users u JOIN lokasi_user ld ON ld.user_id = u.id
             WHERE u.role = 'driver' AND ld.waktu >= ?
-              -- sama dengan pendaftaran_service.status_akun: pengajuan terakhir
-              AND (SELECT p.status FROM pendaftaran p WHERE p.user_id = u.id
-                   ORDER BY p.id DESC LIMIT 1) = 'diterima'
+              AND {pendaftaran_service.status_terakhir_sql("u.id")} = 'diterima'
               AND u.id NOT IN (SELECT driver_id FROM orders
                                WHERE status IN ('ditugaskan', 'diantar'))
               AND u.id NOT IN (SELECT driver_id FROM tawaran

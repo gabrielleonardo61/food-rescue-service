@@ -336,8 +336,8 @@ def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
                 role,
                 kuartal,
                 json.dumps(data),
-                "ditolak" if alasan(role, data) else "diterima",
-                json.dumps(alasan(role, data)),
+                "ditolak" if (hasil := alasan(role, data)) else "diterima",
+                json.dumps(hasil),
                 waktu,
             )
             for user_id, role, data in pengajuan
