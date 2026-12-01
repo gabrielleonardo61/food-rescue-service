@@ -1,12 +1,11 @@
 from dataclasses import dataclass
-from datetime import date
 
 
 @dataclass
 class DailyRecord:
     id: int
     food_item_id: int
-    tanggal: date
+    tanggal: str  # "YYYY-MM-DD", sesuai yang dikembalikan SQLite
     jumlah_produksi: int
     jumlah_terjual: int
 

@@ -7,4 +7,5 @@ class User:
     nama: str
     email: str
     password_hash: str
-    role: str  # "merchant" atau "customer"
+    role: str  # "merchant", "customer", atau "driver"
+    alamat: str | None = None
