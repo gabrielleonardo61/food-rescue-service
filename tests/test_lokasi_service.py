@@ -129,9 +129,9 @@ def test_di_titik_antar_toleransi_100_meter(db_antar, lat, lng, di_titik):
 
 def test_jarak_garis_lurus_sesuai_haversine():
     # 0,001 derajat lintang = 111,2 m di mana pun di bumi
-    assert lokasi_service._jarak_meter((-6.2, 106.8), (-6.201, 106.8)) == pytest.approx(
-        111.2, abs=0.1
-    )
+    assert lokasi_service.jarak_garis_lurus(
+        (-6.2, 106.8), (-6.201, 106.8)
+    ) == pytest.approx(111.2, abs=0.1)
 
 
 def test_di_titik_antar_hanya_untuk_pesanan_antar(db_antar):
