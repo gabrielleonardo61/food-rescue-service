@@ -76,7 +76,9 @@ foodrescue/
 - `services/poin_service.py` (Poin Pengantaran dan notifikasi order):
   - `catat_poin(conn, user_id, kejadian, order_id)` — terapkan aturan dan catat di `riwayat_poin`; tidak commit, tidak mengembalikan nilai
   - `get_tawaran(driver_id, conn=None)` — bagikan tawaran yang tertunda, lalu kembalikan notifikasi driver ini (alamat customer, menu, kategori, jumlah, berat total, merchant, jarak/waktu per ruas, `pendapatan` bagian driver, sisa detik; tanpa poin) atau `None`. Sekaligus membatalkan order tanpa driver dan memberi sanksi driver telat
-  - `lewati_tawaran(driver_id, tawaran_id, conn=None)` — `ValueError` jika tawaran sudah tidak berlaku
+  - `lewati_tawaran(driver_id, tawaran_id, conn=None)` — `ValueError` jika tawaran sudah tidak berlaku; order langsung dibagikan ke driver berikutnya
+  - `bagikan_tawaran(conn=None)` → daftar kejadian push: `{user_id, jenis: tawaran_baru|tanpa_driver, order_id, judul, isi}` (tanpa poin). Satu putaran sekaligus per proses (`threading.Lock`; putaran kedua langsung `[]`), sehingga rute Google tidak dihitung dua kali
+  - `atur_pengirim_push(fungsi)` — daftarkan pengirim Firebase; setiap kejadian dari jalur mana pun (penjadwal, `get_tawaran`, `lewati_tawaran`) dikirim lewat fungsi ini, error-nya hanya dicatat
   - `tandai_diterima(conn, driver_id, tawaran_id)` — kembalikan `order_id`; dipanggil `order_service.terima_tawaran` di transaksi yang sama
   - `get_rute_tugas(driver_id, conn=None)` — rute order yang sedang dibawa untuk peta navigasi, atau `None`
 - `services/lokasi_service.py` — `simpan_lokasi(user_id, lat, lng, conn=None)` (upsert), `get_lokasi(user_id, conn=None)`, `hitung_rute(titik)` (Routes API; `RuntimeError` tanpa key, `ValueError` jika Google menolak), `di_titik_antar(order_id, lat, lng, conn=None)` (toleransi 100 m, haversine)
@@ -99,6 +101,17 @@ Semua fungsi service Peran 2 menerima `conn` opsional (untuk testing in-memory) 
 - Semua halaman yang butuh user memanggil `require_login()` dari `ui_auth.py`. Direncanakan `require_login(*roles)` untuk membatasi role (tugas Peran 3).
 - Peran 2 → halaman Driver (Peran 1): `ui_peta.peta_driver()`, `ui_peta.kartu_tawaran()`, `poin_service.get_tawaran()`, `lewati_tawaran()`, `get_rute_tugas()`. Contoh pemakaian ada di docstring `ui_peta.py` (dibungkus `st.fragment(run_every="5s")`).
 - Peran 2 → Peran 3: `poin_service.catat_poin(conn, …)` dengan `kejadian` salah satu dari `pesanan_selesai` (boleh dipanggil untuk pesanan ambil; tidak mencatat apa pun), `antar_selesai`, `antar_gagal_terkirim`, `customer_batal_ditugaskan`, `customer_batal_diantar` (jeda 5 menit diterapkan otomatis), `driver_batal_ditugaskan`, `driver_batal_diantar`, di `transaction()` yang sama dengan perubahan status; `poin_service.tandai_diterima(conn, …)`; `ui_peta.pilih_lokasi()` + `lokasi_service.simpan_lokasi()` untuk lokasi toko dan lokasi antar; `ongkir_service.perkiraan_ongkir()` saat membuat pesanan antar (simpan hasilnya di `orders.ongkir`); `lokasi_service.di_titik_antar()` saat driver menandai terkirim (`selesai` + `antar_selesai`, atau `gagal_terkirim` + `antar_gagal_terkirim`); `pendaftaran_service.ajukan_pendaftaran()` untuk endpoint/form daftar merchant dan driver, `status_akun()` untuk memblokir merchant/driver yang belum diterima.
+- Peran 2 → Peran 3 (backend FastAPI): saat startup panggil `poin_service.atur_pengirim_push(kirim_fcm)`, lalu jalankan penjadwal di `lifespan`, satu worker saja (`uvicorn api.main:app --workers 1`):
+  ```python
+  async def penjadwal():
+      while True:
+          try:
+              await asyncio.to_thread(poin_service.bagikan_tawaran)
+          except Exception:
+              logging.exception("Penjadwal tawaran gagal")
+          await asyncio.sleep(5)
+  ```
+  Panggil juga `poin_service.bagikan_tawaran()` setelah merchant mengonfirmasi pesanan antar dan setelah driver membatalkan tugas, sesudah transaksinya commit. `kirim_fcm(kejadian)` mencari token di tabel `perangkat` per `user_id`.
 - Peran 3 → halaman Driver (direncanakan): `order_service.terima_tawaran()`, `get_tugas_aktif()`, `batalkan_tugas()`, `selesaikan_antar()`. Semua perubahan status pesanan tetap hanya di `order_service.py`, dengan satu pengecualian: batal otomatis order tanpa driver (`poin_service._batalkan_tanpa_driver`), karena itu hasil pembagian tawaran.
 
 ## Tooling & konvensi
@@ -118,7 +131,7 @@ Semua fungsi service Peran 2 menerima `conn` opsional (untuk testing in-memory) 
 Rincian tugas pembaruan driver ada di dokumen tugas (Claude Docs): Peran 1 https://claude.ai/artifact/CGW8ib4i2efKu13vX2r9Qe, Peran 3 https://claude.ai/artifact/StwK9nCFsDMuUHJVavMrNS.
 
 **Peran 2 (saya):**
-- **Migrasi ke aplikasi native (Flutter + FastAPI):** checklist lengkap, aturan order antar dan poin yang baru, serta API berbayar ada di dokumen https://claude.ai/artifact/A24Q4pDoHdeJX7REec9687. Bagian A (schema v3 dan seed), I (aturan poin, tawaran, ongkir, titik antar), dan B (penilaian pendaftaran) selesai di branch `peran-2-native`.
+- **Migrasi ke aplikasi native (Flutter + FastAPI):** checklist lengkap, aturan order antar dan poin yang baru, serta API berbayar ada di dokumen https://claude.ai/artifact/A24Q4pDoHdeJX7REec9687. Bagian A (schema v3 dan seed), I (aturan poin, tawaran, ongkir, titik antar), B (penilaian pendaftaran), dan D (tawaran berbasis kejadian, kejadian push, penjadwal) selesai di branch `peran-2-native`.
 - Uji dengan Google Maps API key asli (peta, rute, tampilan). Sejauh ini hanya diuji dengan key palsu dan rute palsu.
 - Batasan yang ditandai `shortcut:` di kode: rute tidak dihitung ulang selama perjalanan; jeda 60 detik untuk rute yang gagal disimpan di memori proses (hilang saat restart).
 - Rute Google dihitung di luar transaksi. Rute yang gagal (tanpa key, ditolak Google, jaringan) hanya melewati order itu dan dicatat lewat `logging` di terminal Streamlit, sehingga halaman Driver tidak error.
