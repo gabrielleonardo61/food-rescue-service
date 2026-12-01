@@ -377,7 +377,7 @@ def _hukum_driver_telat(conn: sqlite3.Connection, sekarang: datetime) -> None:
 def _driver_terbaik(
     conn: sqlite3.Connection, order_id: int, sekarang: datetime, kecuali: list[int]
 ) -> sqlite3.Row | None:
-    """Driver online yang bebas dan belum pernah ditawari order ini.
+    """Driver diterima dan online yang bebas dan belum pernah ditawari order ini.
 
     Poin tertinggi didahulukan; jika sama, yang paling lama tidak mendapat order.
     `kecuali`: driver yang sudah dipilih untuk order lain di putaran yang sama.
@@ -386,6 +386,9 @@ def _driver_terbaik(
         f"""SELECT u.id, ld.lat, ld.lng
             FROM users u JOIN lokasi_user ld ON ld.user_id = u.id
             WHERE u.role = 'driver' AND ld.waktu >= ?
+              -- sama dengan pendaftaran_service.status_akun: pengajuan terakhir
+              AND (SELECT p.status FROM pendaftaran p WHERE p.user_id = u.id
+                   ORDER BY p.id DESC LIMIT 1) = 'diterima'
               AND u.id NOT IN (SELECT driver_id FROM orders
                                WHERE status IN ('ditugaskan', 'diantar'))
               AND u.id NOT IN (SELECT driver_id FROM tawaran

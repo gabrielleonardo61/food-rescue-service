@@ -10,7 +10,7 @@ import sys
 from datetime import date, datetime, timedelta
 
 from database.connection import get_connection, init_db
-from services import poin_service
+from services import pendaftaran_service, poin_service
 from services.auth_service import hash_password
 from services.order_service import generate_pickup_code
 
@@ -263,10 +263,11 @@ def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
     """Pendaftaran di periode kuartal ini: merchant dan kedua driver diterima, Joko
     ditolak (SIM kedaluwarsa, motor terlalu tua), jadi baru bisa daftar kuartal depan.
     Tanggal dokumen dihitung dari hari ini supaya tetap berlaku kapan pun seed dijalankan.
+    Hasil dan alasan memakai penilaian asli, jadi form di sini selalu berbentuk sah.
     """
     hari_ini = date.today()
     awal_kuartal = date(hari_ini.year, (hari_ini.month - 1) // 3 * 3 + 1, 1)
-    kuartal = f"{hari_ini.year}-Q{(hari_ini.month - 1) // 3 + 1}"
+    kuartal = pendaftaran_service.periode_pendaftaran(hari_ini)["kuartal"]
     waktu = f"{awal_kuartal.isoformat()}T09:00:00"  # hari pertama periode pendaftaran
     berlaku = (hari_ini + timedelta(days=730)).isoformat()
 
@@ -297,18 +298,16 @@ def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
     }
     tahun = hari_ini.year
     pengajuan = [
-        (users["merchant_id"], "merchant", merchant, []),
+        (users["merchant_id"], "merchant", merchant),
         (
             users["driver1_id"],
             "driver",
             driver("1995-04-12", "081234567802", "B 1234 KJA", berlaku, tahun - 3),
-            [],
         ),
         (
             users["driver2_id"],
             "driver",
             driver("1998-09-30", "081234567803", "B 5678 TRN", berlaku, tahun - 6),
-            [],
         ),
         (
             users["driver_ditolak_id"],
@@ -320,9 +319,14 @@ def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
                 (hari_ini - timedelta(days=30)).isoformat(),
                 tahun - 18,
             ),
-            ["SIM C sudah tidak berlaku", "Usia motor lebih dari 15 tahun"],
         ),
     ]
+
+    def alasan(role: str, data: dict) -> list[str]:
+        if role == "driver":
+            return pendaftaran_service.nilai_driver(data, hari_ini)
+        return pendaftaran_service.nilai_merchant(data)
+
     conn.executemany(
         "INSERT INTO pendaftaran (user_id, role_diajukan, kuartal, data, status, alasan, "
         "waktu) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -332,11 +336,11 @@ def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
                 role,
                 kuartal,
                 json.dumps(data),
-                "ditolak" if alasan else "diterima",
-                json.dumps(alasan),
+                "ditolak" if alasan(role, data) else "diterima",
+                json.dumps(alasan(role, data)),
                 waktu,
             )
-            for user_id, role, data, alasan in pengajuan
+            for user_id, role, data in pengajuan
         ],
     )
     conn.commit()

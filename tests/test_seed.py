@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from database import connection, seed
-from services import lokasi_service, poin_service
+from services import lokasi_service, pendaftaran_service, poin_service
 
 RUTE = {"jarak_meter": 1000, "durasi_detik": 300, "legs": []}
 
@@ -151,6 +151,11 @@ def test_seed_pendaftaran_kuartal_ini(db_seed):
     )
 
 
-def test_seed_calon_driver_ditolak_tidak_pernah_online(db_seed):
+def test_seed_calon_driver_ditolak_tidak_ditawari_walau_online(db_seed, monkeypatch):
+    monkeypatch.setattr(lokasi_service, "hitung_rute", lambda titik: RUTE)
     joko = user_id(db_seed, "driver3@demo.com")
-    assert lokasi_service.get_lokasi(joko, db_seed) is None
+    assert lokasi_service.get_lokasi(joko, db_seed) is None  # demo: tidak punya lokasi
+    lokasi_service.simpan_lokasi(joko, -6.18, 106.83, db_seed)
+
+    assert poin_service.get_tawaran(joko, db_seed) is None
+    assert pendaftaran_service.status_akun(joko, db_seed) == "ditolak"
