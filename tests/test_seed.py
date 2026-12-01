@@ -50,9 +50,9 @@ def test_seed_berisi_akun_demo_dan_poin_sesuai_aturan(db_seed):
     }
     assert poin == {
         "customer1@demo.com": 100,
-        "customer2@demo.com": 40,
+        "customer2@demo.com": 85,
         "driver1@demo.com": 100,
-        "driver2@demo.com": 75,
+        "driver2@demo.com": 85,
     }
     assert lokasi_service.get_lokasi(user_id(db_seed, "merchant@demo.com"), db_seed)
 
@@ -81,7 +81,7 @@ def test_seed_order_customer_berpoin_tinggi_ke_driver_berpoin_tinggi(
     untuk_driver2 = poin_service.get_tawaran(
         user_id(db_seed, "driver2@demo.com"), db_seed
     )
-    # Nadia menunggu lebih lama, tetapi poinnya rendah: order Dimas ditawarkan dulu.
+    # Nadia dikonfirmasi lebih dulu, tetapi poinnya lebih rendah: order Dimas dulu.
     assert pemesan(db_seed, untuk_driver1["order_id"]) == "customer1@demo.com"
     assert pemesan(db_seed, untuk_driver2["order_id"]) == "customer2@demo.com"
     assert untuk_driver1["berat_total_gram"] == 400
