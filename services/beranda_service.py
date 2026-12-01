@@ -4,12 +4,13 @@ from datetime import datetime
 
 from database.connection import get_connection
 from services.lokasi_service import jarak_garis_lurus
+from services.pendaftaran_service import status_terakhir_sql
 
 _JUMLAH_PER_DAFTAR = 10
 
 # Sama dengan listing_service.get_available_listings, ditambah merchant yang
 # pendaftaran terakhirnya diterima. Parameter: waktu sekarang.
-_TERSEDIA = """
+_TERSEDIA = f"""
     SELECT l.id AS listing_id, l.harga_khusus, l.stok, l.batas_waktu_pengambilan,
            fi.nama_menu, fi.kategori, fi.foto_url, fi.harga_normal,
            m.id AS merchant_id, m.nama AS nama_merchant, lm.lat, lm.lng
@@ -19,8 +20,7 @@ _TERSEDIA = """
     LEFT JOIN lokasi_user lm ON lm.user_id = m.id
     WHERE l.status = 'aktif' AND l.stok > 0 AND fi.aktif = 1
       AND l.batas_waktu_pengambilan > ?
-      AND (SELECT p.status FROM pendaftaran p WHERE p.user_id = m.id
-           ORDER BY p.id DESC LIMIT 1) = 'diterima'
+      AND {status_terakhir_sql("m.id")} = 'diterima'
 """
 
 
