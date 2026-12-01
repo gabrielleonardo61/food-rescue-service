@@ -77,7 +77,7 @@ def peta_driver(driver_id: int, rute: dict | None, key: str) -> None:
 
 
 def kartu_tawaran(tawaran: dict, key: str) -> str | None:
-    """Notifikasi order dengan hitung mundur 2 menit dan peta mini rute.
+    """Notifikasi order dengan hitung mundur 30 detik dan peta mini rute.
 
     tawaran: hasil poin_service.get_tawaran(). Mengembalikan "terima", "lewati", atau
     None. Pakai key berbeda per tawaran, misalnya f"tawaran_{tawaran['id']}".

@@ -188,7 +188,9 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
 
     Posisi driver sengaja dicatat kemarin, jadi driver dianggap offline dan Google
     tidak dipanggil sampai halaman Driver dibuka. Poin dicatat lewat catat_poin supaya
-    sesuai aturan: driver2 75, Nadia 40 (order-nya ditawarkan paling akhir).
+    sesuai aturan: driver2 85, Nadia 85 (order-nya ditawarkan setelah order Dimas).
+    Order antar batal otomatis 5 menit setelah dikonfirmasi jika tidak ada driver yang
+    menerima, jadi jalankan seed ulang sesaat sebelum mencoba alur driver.
     """
 
     def teks(waktu: datetime) -> str:
@@ -233,11 +235,12 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
         )
         poin_service.catat_poin(conn, user_id, kejadian, cur.lastrowid)
 
-    # Menunggu driver: Nadia menunggu lebih lama, tetapi order Dimas ditawarkan lebih dulu.
+    # Menunggu driver: Nadia dikonfirmasi lebih dulu, tetapi poinnya lebih rendah,
+    # jadi order Dimas ditawarkan lebih dulu.
     alamat_dimas = ("Jl. Kebon Sirih No. 21, Menteng", -6.1834, 106.8301)
     for customer_id, menit_lalu, alamat in [
-        (nadia, 10, alamat_nadia),
-        (users["customer1_id"], 2, alamat_dimas),
+        (nadia, 3, alamat_nadia),
+        (users["customer1_id"], 1, alamat_dimas),
     ]:
         waktu = teks(sekarang - timedelta(minutes=menit_lalu))
         cur.execute(
