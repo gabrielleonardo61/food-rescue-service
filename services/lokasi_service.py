@@ -64,10 +64,10 @@ def di_titik_antar(order_id: int, lat: float, lng: float, conn=None) -> bool:
             conn.close()
     if row is None:
         raise ValueError("Pesanan antar tidak ditemukan.")
-    return _jarak_meter((lat, lng), (row[0], row[1])) <= _TOLERANSI_ANTAR_METER
+    return jarak_garis_lurus((lat, lng), (row[0], row[1])) <= _TOLERANSI_ANTAR_METER
 
 
-def _jarak_meter(a: tuple[float, float], b: tuple[float, float]) -> float:
+def jarak_garis_lurus(a: tuple[float, float], b: tuple[float, float]) -> float:
     """Jarak garis lurus dua titik (lat, lng) di permukaan bumi (haversine)."""
     lat1, lng1, lat2, lng2 = map(math.radians, (*a, *b))
     h = (
