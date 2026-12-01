@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -548,3 +550,153 @@ def test_driver_ditolak_lalu_diterima_kuartal_berikutnya_ditawari(db):
     order = pesan_antar(db, BUDI)
 
     assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == order
+
+
+# ---------- pembagian berbasis kejadian dan notifikasi push (bagian D) ----------
+
+TAWARAN_BARU = {
+    "jenis": "tawaran_baru",
+    "judul": "Order baru masuk",
+    "isi": "Terima dalam 30 detik sebelum order dialihkan ke driver lain.",
+}
+
+
+@pytest.fixture
+def terkirim(monkeypatch):
+    """Pengirim push palsu; daftar ini berisi semua kejadian yang dikirim."""
+    daftar = []
+    monkeypatch.setattr(poin_service, "_pengirim", None)  # dipulihkan setelah test
+    poin_service.atur_pengirim_push(daftar.extend)
+    return daftar
+
+
+def test_tawaran_baru_jadi_kejadian_untuk_driver_sekali_saja(db, terkirim):
+    order = pesan_antar(db, BUDI)
+    driver_b_offline(db)
+
+    kejadian = poin_service.bagikan_tawaran(db)
+    assert kejadian == [{**TAWARAN_BARU, "user_id": DRIVER_A, "order_id": order}]
+    assert terkirim == kejadian
+    assert poin_service.bagikan_tawaran(db) == []  # tidak ada notifikasi ganda
+    assert "poin" not in json.dumps(kejadian).lower()
+
+
+def test_tawaran_habis_30_detik_kejadian_untuk_driver_berikutnya(db, terkirim):
+    order = pesan_antar(db, BUDI)
+    poin_service.bagikan_tawaran(db)  # ke driver A
+    db.execute("UPDATE tawaran SET waktu = ?", (_waktu(31 / 60),))
+
+    assert poin_service.bagikan_tawaran(db) == [
+        {**TAWARAN_BARU, "user_id": DRIVER_B, "order_id": order}
+    ]
+
+
+def test_lewati_langsung_ditawarkan_ke_driver_berikutnya(db, terkirim):
+    order = pesan_antar(db, BUDI)
+    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    poin_service.lewati_tawaran(DRIVER_A, tawaran["id"], db)
+
+    assert [k["user_id"] for k in terkirim] == [DRIVER_A, DRIVER_B]
+    aktif = db.execute(
+        "SELECT driver_id FROM tawaran WHERE order_id = ? AND status = 'aktif'",
+        (order,),
+    ).fetchone()
+    assert aktif[0] == DRIVER_B  # tanpa menunggu putaran berikutnya
+
+
+def test_driver_terlalu_jauh_tidak_mendapat_notifikasi(db, terkirim, monkeypatch):
+    monkeypatch.setattr(
+        lokasi_service, "hitung_rute", lambda titik: {**RUTE, "jarak_meter": 25_000}
+    )
+    pesan_antar(db, BUDI)
+    driver_b_offline(db)
+
+    assert poin_service.bagikan_tawaran(db) == []
+    assert terkirim == []
+
+
+def test_order_tanpa_driver_kejadian_untuk_customer_dan_merchant(db, terkirim):
+    order = pesan_antar(db, BUDI, menit_konfirmasi_lalu=6, jumlah=2)
+
+    kejadian = poin_service.bagikan_tawaran(db)
+    assert kejadian == [
+        {
+            "jenis": "tanpa_driver",
+            "order_id": order,
+            "user_id": BUDI,
+            "judul": "Pesanan dibatalkan",
+            "isi": "Sedang tidak ada driver, coba lagi beberapa saat kemudian.",
+        },
+        {
+            "jenis": "tanpa_driver",
+            "order_id": order,
+            "user_id": MERCHANT,
+            "judul": "Pesanan dibatalkan",
+            "isi": f"Pesanan #{order} batal karena tidak ada driver. "
+            "Stok sudah dikembalikan.",
+        },
+    ]
+    assert poin_service.bagikan_tawaran(db) == []
+    assert stok_listing(db)[0] == 12  # 10 + 2, dikembalikan sekali
+
+
+def test_pengirim_push_gagal_tidak_menghentikan_pembagian(db, monkeypatch, caplog):
+    def rusak(kejadian):
+        raise ConnectionError("Firebase tidak bisa dihubungi")
+
+    monkeypatch.setattr(poin_service, "_pengirim", rusak)
+    order = pesan_antar(db, BUDI)
+
+    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == order
+    assert "Notifikasi push gagal dikirim" in caplog.text
+
+
+def test_putaran_yang_sedang_berjalan_tidak_diulang_bersamaan(db, rute_palsu):
+    pesan_antar(db, BUDI)
+    with poin_service._kunci_bagikan:  # seolah penjadwal sedang membagikan
+        assert poin_service.bagikan_tawaran(db) == []
+        assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert rute_palsu == []
+    assert poin_service.get_tawaran(DRIVER_A, db) is not None  # kunci dilepas
+
+
+def test_dua_thread_membagikan_bersamaan_google_dipanggil_sekali(
+    tmp_path, monkeypatch, db
+):
+    from database import connection
+
+    # salin isi db in-memory ke file, supaya dua thread memakai database sungguhan
+    monkeypatch.setattr(connection, "DB_PATH", str(tmp_path / "bersama.db"))
+    pesan_antar(db, BUDI)
+    db.commit()
+    file_db = sqlite3.connect(connection.DB_PATH)
+    db.backup(file_db)
+    file_db.close()
+
+    mulai = threading.Barrier(2)
+
+    panggilan = []
+
+    def rute_lambat(titik):
+        panggilan.append(titik)
+        time.sleep(0.3)  # Google lambat: putaran kedua datang saat yang pertama jalan
+        return RUTE
+
+    monkeypatch.setattr(lokasi_service, "hitung_rute", rute_lambat)
+    hasil = []
+
+    def bagikan():
+        mulai.wait()
+        hasil.append(poin_service.bagikan_tawaran())
+
+    threads = [threading.Thread(target=bagikan) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(len(k) for k in hasil) == [0, 1]
+    assert len(panggilan) == 1  # tanpa kunci, rute yang sama ditagih Google dua kali
+    conn = connection.get_connection()
+    assert conn.execute("SELECT COUNT(*) FROM tawaran").fetchone()[0] == 1
+    conn.close()
