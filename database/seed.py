@@ -4,12 +4,13 @@ Jalankan sekali setelah schema.sql dibuat, agar ada data untuk
 testing dashboard, analisis surplus, listing/order, dan pengantaran driver.
 """
 
+import json
 import sqlite3
 import sys
 from datetime import date, datetime, timedelta
 
 from database.connection import get_connection, init_db
-from services import poin_service
+from services import pendaftaran_service, poin_service
 from services.auth_service import hash_password
 from services.order_service import generate_pickup_code
 
@@ -17,6 +18,8 @@ from services.order_service import generate_pickup_code
 def clear_data(conn: sqlite3.Connection) -> None:
     """Kosongkan tabel sebelum isi ulang, supaya seed bisa dijalankan berkali-kali."""
     tables = [
+        "pendaftaran",
+        "perangkat",
         "tawaran",
         "riwayat_poin",
         "lokasi_user",
@@ -28,55 +31,35 @@ def clear_data(conn: sqlite3.Connection) -> None:
     ]
     for table in tables:
         conn.execute(f"DELETE FROM {table}")
-    conn.commit()
 
 
 def seed_users(conn: sqlite3.Connection) -> dict:
-    """Buat 1 merchant, 2 customer, dan 2 driver demo. Password demo: 'password123'."""
-    cur = conn.cursor()
-    cur.execute(
-        "INSERT INTO users (nama, email, password_hash, role, alamat) VALUES (?, ?, ?, ?, ?)",
+    """Buat 1 merchant, 2 customer, 2 driver, dan 1 calon driver yang ditolak.
+    Password demo: 'password123'."""
+    # bcrypt sengaja lambat, jadi satu hash dipakai untuk semua akun demo
+    kata_sandi = hash_password("password123")
+    akun = [
+        # kunci hasil, nama, email, role, alamat toko
         (
+            "merchant_id",
             "Warung Bu Sari",
             "merchant@demo.com",
-            hash_password("password123"),
             "merchant",
             "Jl. Kenanga No. 12, Gambir",
         ),
-    )
-    merchant_id = cur.lastrowid
-
-    cur.execute(
-        "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Dimas", "customer1@demo.com", hash_password("password123"), "customer"),
-    )
-    customer1_id = cur.lastrowid
-
-    cur.execute(
-        "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Nadia", "customer2@demo.com", hash_password("password123"), "customer"),
-    )
-    customer2_id = cur.lastrowid
-
-    cur.execute(
-        "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Budi", "driver1@demo.com", hash_password("password123"), "driver"),
-    )
-    driver1_id = cur.lastrowid
-
-    cur.execute(
-        "INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        ("Rina", "driver2@demo.com", hash_password("password123"), "driver"),
-    )
-    driver2_id = cur.lastrowid
-
-    conn.commit()
+        ("customer1_id", "Dimas", "customer1@demo.com", "customer", None),
+        ("customer2_id", "Nadia", "customer2@demo.com", "customer", None),
+        ("driver1_id", "Budi", "driver1@demo.com", "driver", None),
+        ("driver2_id", "Rina", "driver2@demo.com", "driver", None),
+        ("driver_ditolak_id", "Joko", "driver3@demo.com", "driver", None),
+    ]
     return {
-        "merchant_id": merchant_id,
-        "customer1_id": customer1_id,
-        "customer2_id": customer2_id,
-        "driver1_id": driver1_id,
-        "driver2_id": driver2_id,
+        kunci: conn.execute(
+            "INSERT INTO users (nama, email, password_hash, role, alamat) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (nama, email, kata_sandi, role, alamat),
+        ).lastrowid
+        for kunci, nama, email, role, alamat in akun
     }
 
 
@@ -97,7 +80,6 @@ def seed_food_items(conn: sqlite3.Connection, merchant_id: int) -> dict:
     )
     es_teh_id = cur.lastrowid
 
-    conn.commit()
     return {"nasi_padang_id": nasi_padang_id, "es_teh_id": es_teh_id}
 
 
@@ -127,7 +109,6 @@ def seed_daily_records(conn: sqlite3.Connection, food_item_id: int) -> None:
             "VALUES (?, ?, ?, ?)",
             (food_item_id, tanggal.isoformat(), produksi, terjual),
         )
-    conn.commit()
 
 
 def seed_listings(conn: sqlite3.Connection, food_item_id: int) -> int:
@@ -140,7 +121,6 @@ def seed_listings(conn: sqlite3.Connection, food_item_id: int) -> int:
         (food_item_id, 10000, 5, batas_waktu.isoformat(timespec="seconds"), "aktif"),
     )
     listing_id = cur.lastrowid
-    conn.commit()
     return listing_id
 
 
@@ -168,16 +148,17 @@ def seed_orders(
         (listing_id, customer2_id, 1, "dikonfirmasi", pickup_code, now, now),
     )
 
-    conn.commit()
-
 
 def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> None:
     """Data demo pengantaran: lokasi toko, posisi driver, riwayat poin, dan 2 order
     antar yang menunggu driver.
 
     Posisi driver sengaja dicatat kemarin, jadi driver dianggap offline dan Google
-    tidak dipanggil sampai halaman Driver dibuka. Poin dicatat lewat catat_poin supaya
-    sesuai aturan: driver2 75, Nadia 40 (order-nya ditawarkan paling akhir).
+    tidak dipanggil sampai posisi driver diperbarui. Ongkir 8000 = tarif dasar, karena
+    semua alamat demo kurang dari 4 km dari toko. Poin dicatat lewat catat_poin supaya
+    sesuai aturan: driver2 85, Nadia 85 (order-nya ditawarkan setelah order Dimas).
+    Order antar batal otomatis 5 menit setelah dikonfirmasi jika tidak ada driver yang
+    menerima, jadi jalankan seed ulang sesaat sebelum mencoba alur driver.
     """
 
     def teks(waktu: datetime) -> str:
@@ -198,7 +179,8 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
     pesan_antar = (
         "INSERT INTO orders (listing_id, customer_id, jumlah, status, pickup_code, "
         "waktu_pesan, waktu_konfirmasi, metode, alamat_antar, lat_antar, lng_antar, "
-        "ongkir, driver_id) VALUES (?, ?, 1, ?, ?, ?, ?, 'antar', ?, ?, ?, 5000, ?)"
+        "ongkir, driver_id, waktu_ditugaskan) "
+        "VALUES (?, ?, 1, ?, ?, ?, ?, 'antar', ?, ?, ?, 8000, ?, ?)"
     )
     nadia = users["customer2_id"]
     alamat_nadia = ("Jl. Cikini Raya No. 8, Menteng", -6.1912, 106.8394)
@@ -218,15 +200,17 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
                 kemarin,
                 *alamat_nadia,
                 users["driver2_id"],
+                kemarin,  # riwayat driver butuh waktu; jeda salah pencet sudah lewat
             ),
         )
         poin_service.catat_poin(conn, user_id, kejadian, cur.lastrowid)
 
-    # Menunggu driver: Nadia menunggu lebih lama, tetapi order Dimas ditawarkan lebih dulu.
+    # Menunggu driver: Nadia dikonfirmasi lebih dulu, tetapi poinnya lebih rendah,
+    # jadi order Dimas ditawarkan lebih dulu.
     alamat_dimas = ("Jl. Kebon Sirih No. 21, Menteng", -6.1834, 106.8301)
     for customer_id, menit_lalu, alamat in [
-        (nadia, 10, alamat_nadia),
-        (users["customer1_id"], 2, alamat_dimas),
+        (nadia, 3, alamat_nadia),
+        (users["customer1_id"], 1, alamat_dimas),
     ]:
         waktu = teks(sekarang - timedelta(minutes=menit_lalu))
         cur.execute(
@@ -240,9 +224,96 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
                 waktu,
                 *alamat,
                 None,
+                None,
             ),
         )
-    conn.commit()
+
+
+def seed_pendaftaran(conn: sqlite3.Connection, users: dict) -> None:
+    """Pendaftaran di periode kuartal ini: merchant dan kedua driver diterima, Joko
+    ditolak (SIM kedaluwarsa, motor terlalu tua), jadi baru bisa daftar kuartal depan.
+    Tanggal dokumen dihitung dari hari ini supaya tetap berlaku kapan pun seed dijalankan.
+    Hasil dan alasan memakai penilaian asli, jadi form di sini selalu berbentuk sah.
+    """
+    hari_ini = date.today()
+    periode = pendaftaran_service.periode_pendaftaran(hari_ini)
+    awal_kuartal = periode["tutup"].replace(day=1)  # periode di awal bulan pertama
+    kuartal = periode["kuartal"]
+    waktu = f"{awal_kuartal.isoformat()}T09:00:00"  # hari pertama periode pendaftaran
+    berlaku = (hari_ini + timedelta(days=730)).isoformat()
+
+    def driver(tanggal_lahir, no_hp, plat, sim_sampai, tahun_motor):
+        return {
+            "tanggal_lahir": tanggal_lahir,
+            "no_hp": no_hp,
+            "no_sim": "1234-5678-9012",
+            "sim_berlaku_sampai": sim_sampai,
+            "plat_nomor": plat,
+            "stnk_berlaku_sampai": berlaku,
+            "tahun_motor": tahun_motor,
+            "setuju_sk": True,
+        }
+
+    merchant = {
+        "nama_usaha": "Warung Bu Sari",
+        "jenis_usaha": "makanan",
+        "alamat": "Jl. Kenanga No. 12, Gambir",
+        "lat": -6.1754,
+        "lng": 106.8272,
+        "jam_buka": "08:00",
+        "jam_tutup": "21:00",
+        "nib": "1234567890123",
+        "pernyataan_keamanan_pangan": True,
+        "no_hp": "081234567801",
+        "setuju_sk": True,
+    }
+    tahun = hari_ini.year
+    pengajuan = [
+        (users["merchant_id"], "merchant", merchant),
+        (
+            users["driver1_id"],
+            "driver",
+            driver("1995-04-12", "081234567802", "B 1234 KJA", berlaku, tahun - 3),
+        ),
+        (
+            users["driver2_id"],
+            "driver",
+            driver("1998-09-30", "081234567803", "B 5678 TRN", berlaku, tahun - 6),
+        ),
+        (
+            users["driver_ditolak_id"],
+            "driver",
+            driver(
+                "1990-01-05",
+                "081234567804",
+                "B 9012 XYZ",
+                (hari_ini - timedelta(days=30)).isoformat(),
+                tahun - 18,
+            ),
+        ),
+    ]
+
+    def alasan(role: str, data: dict) -> list[str]:
+        if role == "driver":
+            return pendaftaran_service.nilai_driver(data, hari_ini)
+        return pendaftaran_service.nilai_merchant(data)
+
+    conn.executemany(
+        "INSERT INTO pendaftaran (user_id, role_diajukan, kuartal, data, status, alasan, "
+        "waktu) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                user_id,
+                role,
+                kuartal,
+                json.dumps(data),
+                "ditolak" if (hasil := alasan(role, data)) else "diterima",
+                json.dumps(hasil),
+                waktu,
+            )
+            for user_id, role, data in pengajuan
+        ],
+    )
 
 
 def run(reset: bool = False):
@@ -254,16 +325,19 @@ def run(reset: bool = False):
             "Database sudah berisi data. Jalankan dengan --reset untuk menghapus dan mengisi ulang."
         )
         return
-    clear_data(conn)
-
-    users = seed_users(conn)
-    items = seed_food_items(conn, users["merchant_id"])
-    seed_daily_records(conn, items["nasi_padang_id"])
-    listing_id = seed_listings(conn, items["nasi_padang_id"])
-    seed_orders(conn, listing_id, users["customer1_id"], users["customer2_id"])
-    seed_pengantaran(conn, users, listing_id)
-
-    conn.close()
+    try:
+        # Satu transaksi: seed yang gagal di tengah tidak meninggalkan data setengah.
+        with conn:
+            clear_data(conn)
+            users = seed_users(conn)
+            items = seed_food_items(conn, users["merchant_id"])
+            seed_daily_records(conn, items["nasi_padang_id"])
+            listing_id = seed_listings(conn, items["nasi_padang_id"])
+            seed_orders(conn, listing_id, users["customer1_id"], users["customer2_id"])
+            seed_pengantaran(conn, users, listing_id)
+            seed_pendaftaran(conn, users)
+    finally:
+        conn.close()
     print("Seed data berhasil dibuat.")
 
 

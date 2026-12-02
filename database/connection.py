@@ -4,7 +4,7 @@ import sqlite3
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "foodrescue.db")
 SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 2  # sama dengan PRAGMA user_version di schema.sql
+SCHEMA_VERSION = 4  # sama dengan PRAGMA user_version di schema.sql
 
 
 def get_connection() -> sqlite3.Connection:
@@ -33,11 +33,13 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Jalankan schema.sql untuk membuat tabel jika belum ada."""
+    """Jalankan schema.sql untuk membuat tabel dan indeks yang belum ada."""
+    baru = not os.path.exists(DB_PATH)
     conn = get_connection()
-    with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
-        conn.executescript(f.read())
-    conn.commit()
+    if not baru:  # DB baru sudah dibuat lengkap oleh get_connection()
+        with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
+            conn.executescript(f.read())
+        conn.commit()
     conn.close()
 
 
