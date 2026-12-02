@@ -4,9 +4,20 @@ from datetime import date
 import pytest
 
 from database import connection, seed
-from services import lokasi_service, pendaftaran_service, poin_service
+from services import (
+    lokasi_service,
+    pendaftaran_service,
+    poin_service,
+    statistik_service,
+)
 
 RUTE = {"jarak_meter": 1000, "durasi_detik": 300, "legs": []}
+
+
+def tawaran_untuk(driver_id, conn):
+    """Satu putaran pembagian (pekerjaan penjadwal), lalu notifikasi driver ini."""
+    poin_service.bagikan_tawaran(conn)
+    return poin_service.get_tawaran(driver_id, conn)
 
 
 @pytest.fixture
@@ -38,6 +49,34 @@ def driver_online(conn, email):
     )
 
 
+def test_seed_gagal_di_tengah_tidak_meninggalkan_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(connection, "DB_PATH", str(tmp_path / "gagal.db"))
+    asli = seed.seed_pendaftaran
+
+    def rusak(conn, users):
+        raise RuntimeError("langkah terakhir gagal")
+
+    monkeypatch.setattr(seed, "seed_pendaftaran", rusak)
+    with pytest.raises(RuntimeError):
+        seed.run()
+    conn = connection.get_connection()
+    assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+    conn.close()
+
+    monkeypatch.setattr(seed, "seed_pendaftaran", asli)
+    seed.run()  # tanpa --reset, karena tidak ada data setengah yang tertinggal
+    conn = connection.get_connection()
+    assert conn.execute("SELECT COUNT(*) FROM pendaftaran").fetchone()[0] == 4
+    conn.close()
+
+
+def test_riwayat_driver_dari_seed_selalu_punya_waktu(db_seed):
+    driver2 = user_id(db_seed, "driver2@demo.com")
+    riwayat = statistik_service.get_statistik_driver(driver2, db_seed)["riwayat"]
+    assert len(riwayat) == 4
+    assert all(r["waktu"] for r in riwayat)  # layar Flutter mengurai waktu ini
+
+
 def test_seed_berisi_akun_demo_dan_poin_sesuai_aturan(db_seed):
     poin = {
         email: poin_service._poin(db_seed, user_id(db_seed, email))
@@ -62,9 +101,7 @@ def test_seed_tidak_memanggil_google_sebelum_driver_online(db_seed, monkeypatch)
     monkeypatch.setattr(
         lokasi_service, "hitung_rute", lambda titik: dipanggil.append(titik) or RUTE
     )
-    assert (
-        poin_service.get_tawaran(user_id(db_seed, "driver1@demo.com"), db_seed) is None
-    )
+    assert tawaran_untuk(user_id(db_seed, "driver1@demo.com"), db_seed) is None
     assert dipanggil == []
 
 
@@ -75,12 +112,8 @@ def test_seed_order_customer_berpoin_tinggi_ke_driver_berpoin_tinggi(
     driver_online(db_seed, "driver1@demo.com")
     driver_online(db_seed, "driver2@demo.com")
 
-    untuk_driver1 = poin_service.get_tawaran(
-        user_id(db_seed, "driver1@demo.com"), db_seed
-    )
-    untuk_driver2 = poin_service.get_tawaran(
-        user_id(db_seed, "driver2@demo.com"), db_seed
-    )
+    untuk_driver1 = tawaran_untuk(user_id(db_seed, "driver1@demo.com"), db_seed)
+    untuk_driver2 = tawaran_untuk(user_id(db_seed, "driver2@demo.com"), db_seed)
     # Nadia dikonfirmasi lebih dulu, tetapi poinnya lebih rendah: order Dimas dulu.
     assert pemesan(db_seed, untuk_driver1["order_id"]) == "customer1@demo.com"
     assert pemesan(db_seed, untuk_driver2["order_id"]) == "customer2@demo.com"
@@ -90,7 +123,7 @@ def test_seed_order_customer_berpoin_tinggi_ke_driver_berpoin_tinggi(
 def test_seed_reset_bisa_diulang_setelah_ada_tawaran(db_seed, monkeypatch):
     monkeypatch.setattr(lokasi_service, "hitung_rute", lambda titik: RUTE)
     driver_online(db_seed, "driver1@demo.com")
-    assert poin_service.get_tawaran(user_id(db_seed, "driver1@demo.com"), db_seed)
+    assert tawaran_untuk(user_id(db_seed, "driver1@demo.com"), db_seed)
 
     seed.run(reset=True)
     seed.run(reset=True)
@@ -157,5 +190,5 @@ def test_seed_calon_driver_ditolak_tidak_ditawari_walau_online(db_seed, monkeypa
     assert lokasi_service.get_lokasi(joko, db_seed) is None  # demo: tidak punya lokasi
     lokasi_service.simpan_lokasi(joko, -6.18, 106.83, db_seed)
 
-    assert poin_service.get_tawaran(joko, db_seed) is None
+    assert tawaran_untuk(joko, db_seed) is None
     assert pendaftaran_service.status_akun(joko, db_seed) == "ditolak"

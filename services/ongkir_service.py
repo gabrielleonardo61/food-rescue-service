@@ -1,5 +1,6 @@
 # services/ongkir_service.py
 # Ongkir pesanan antar dan bagian driver (Peran 2).
+import functools
 import logging
 
 import requests
@@ -52,13 +53,19 @@ def perkiraan_ongkir(listing_id: int, lat: float, lng: float, conn=None) -> dict
         raise ValueError("Toko belum mengatur lokasi, pesanan antar belum tersedia.")
 
     try:
-        rute = lokasi_service.hitung_rute([(row[0], row[1]), (lat, lng)])
+        jarak_meter = _jarak_jalan((row[0], row[1]), (lat, lng))
     except (RuntimeError, ValueError, requests.RequestException) as error:
         _log.warning("Ongkir listing %s gagal dihitung: %s", listing_id, error)
         raise ValueError(
             "Ongkir belum bisa dihitung, coba lagi beberapa saat lagi."
         ) from error
-    return {
-        "jarak_meter": rute["jarak_meter"],
-        "ongkir": hitung_ongkir(rute["jarak_meter"]),
-    }
+    return {"jarak_meter": jarak_meter, "ongkir": hitung_ongkir(jarak_meter)}
+
+
+# Customer melihat ongkir lalu memesan dengan titik yang sama: Google cukup ditanya
+# sekali. Error tidak ikut disimpan, jadi panggilan yang gagal dicoba lagi.
+# shortcut: disimpan di memori proses tanpa kedaluwarsa; perubahan jalan baru terbaca
+# setelah backend restart. Test mengosongkannya lewat tests/conftest.py.
+@functools.lru_cache(maxsize=1024)
+def _jarak_jalan(toko: tuple[float, float], tujuan: tuple[float, float]) -> int:
+    return lokasi_service.hitung_rute([toko, tujuan])["jarak_meter"]

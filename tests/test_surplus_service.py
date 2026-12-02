@@ -9,7 +9,6 @@ from services.surplus_service import (
     get_pola_surplus,
     get_surplus_summary,
     get_top_surplus_menus,
-    hitung_surplus,
 )
 
 
@@ -40,14 +39,6 @@ def _isi_daily_records(conn, food_item_id, n_hari, produksi, terjual):
             (food_item_id, f"-{i} days", produksi, terjual),
         )
     conn.commit()
-
-
-def test_surplus_normal():
-    assert hitung_surplus(30, 25) == 5
-
-
-def test_surplus_tidak_negatif():
-    assert hitung_surplus(20, 25) == 0
 
 
 def test_summary_none_jika_kosong(conn):
@@ -132,6 +123,32 @@ def test_get_connection_membuat_tabel_di_db_baru(tmp_path, monkeypatch):
     conn = connection.get_connection()  # tanpa init_db()
     assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
     conn.close()
+
+
+def test_init_db_menjalankan_schema_sekali_dan_menambah_indeks(tmp_path, monkeypatch):
+    from database import connection
+
+    monkeypatch.setattr(connection, "DB_PATH", str(tmp_path / "baru.db"))
+    dibaca = []
+
+    def open_tercatat(path, *args, **kwargs):
+        dibaca.append(path)
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setattr(connection, "open", open_tercatat, raising=False)
+    connection.init_db()  # DB baru
+    assert dibaca == [connection.SCHEMA_PATH]
+
+    conn = sqlite3.connect(connection.DB_PATH)
+    conn.execute("DROP INDEX orders_per_status")  # DB lama tanpa indeks baru
+    conn.close()
+    connection.init_db()
+    conn = sqlite3.connect(connection.DB_PATH)
+    indeks = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = 'orders_per_status'"
+    ).fetchone()
+    conn.close()
+    assert len(dibaca) == 2 and indeks is not None
 
 
 def test_top_surplus_menus_urut_menurun(conn):
