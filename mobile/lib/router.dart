@@ -1,0 +1,43 @@
+import 'package:go_router/go_router.dart';
+
+import 'auth/auth_state.dart';
+import 'auth/session.dart';
+import 'screens/home_screens.dart';
+import 'screens/login_screen.dart';
+
+/// Aturan akses halaman. Mengembalikan tujuan pengalihan, atau null.
+String? redirectFor(AuthStatus status, UserRole? role, String location) {
+  if (status == AuthStatus.loading) {
+    return location == '/memuat' ? null : '/memuat';
+  }
+  if (status == AuthStatus.loggedOut || role == null) {
+    return location == '/' || location == '/login' ? null : '/';
+  }
+  final home = '/${role.name}';
+  final allowed = location == home || location.startsWith('$home/');
+  return allowed ? null : home;
+}
+
+GoRouter createRouter(AuthState auth) => GoRouter(
+  refreshListenable: auth,
+  redirect: (context, state) =>
+      redirectFor(auth.status, auth.user?.role, state.matchedLocation),
+  routes: [
+    GoRoute(
+      path: '/',
+      builder: (context, state) => const PublicHomeScreen(),
+      routes: [
+        GoRoute(
+          path: 'login',
+          builder: (context, state) => const LoginScreen(),
+        ),
+      ],
+    ),
+    GoRoute(path: '/memuat', builder: (context, state) => const SplashScreen()),
+    for (final role in UserRole.values)
+      GoRoute(
+        path: '/${role.name}',
+        builder: (context, state) => RoleHomeScreen(role: role),
+      ),
+  ],
+);
