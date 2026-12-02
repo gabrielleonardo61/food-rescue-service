@@ -6,6 +6,7 @@ import 'auth/session.dart';
 import 'screens/home_screens.dart';
 import 'screens/login_screen.dart';
 import 'screens/merchant/merchant_menu_screen.dart';
+import 'screens/merchant/merchant_production_screen.dart';
 
 /// Aturan akses halaman. Mengembalikan tujuan pengalihan, atau null.
 String? redirectFor(AuthStatus status, UserRole? role, String location) {
@@ -52,6 +53,11 @@ GoRouter createRouter(AuthState auth) => GoRouter(
             GoRoute(
               path: 'menu',
               builder: (context, state) => const MerchantMenuScreen(),
+            ),
+            GoRoute(
+              path: 'produksi',
+              builder: (context, state) =>
+                  const MerchantProductionScreen(),
             ),
           ],
         ),

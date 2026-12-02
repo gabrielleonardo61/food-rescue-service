@@ -70,6 +70,6 @@ void main() {
     await tester.tap(find.byKey(const Key('submit')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Beranda Merchant'), findsOneWidget);
+    expect(find.text('Dashboard Merchant'), findsOneWidget);
   });
 }
