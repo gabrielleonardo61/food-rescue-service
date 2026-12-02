@@ -385,7 +385,7 @@
   stroke: var(--frp-oranye);
 }
 .frp .frp-genting .frp-detik {
-  color: var(--frp-oranye);
+  color: #b45309; /* oranye gelap: --frp-oranye hanya 2,4:1 di atas putih */
 }
 .frp .frp-habis {
   border-color: var(--frp-garis);
