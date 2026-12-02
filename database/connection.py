@@ -4,7 +4,7 @@ import sqlite3
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "foodrescue.db")
 SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 3  # sama dengan PRAGMA user_version di schema.sql
+SCHEMA_VERSION = 4  # sama dengan PRAGMA user_version di schema.sql
 
 
 def get_connection() -> sqlite3.Connection:

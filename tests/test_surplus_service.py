@@ -205,6 +205,7 @@ def test_schema_menerima_pesanan_ambil_dan_antar(conn_pesanan):
     for args in [
         ("ambil", None, None, None, 0, None, "pending"),
         (*ANTAR, 5000, None, "dikonfirmasi"),
+        (*ANTAR, 5000, None, "menunggu_customer"),
         (*ANTAR, 5000, 2, "diantar"),
         (*ANTAR, 5000, 2, "dibatalkan"),  # driver tetap tercatat
         (*ANTAR, 5000, 2, "gagal_terkirim"),
@@ -228,6 +229,8 @@ def test_schema_menerima_pesanan_ambil_dan_antar(conn_pesanan):
         (*ANTAR, 5000, None, "gagal_terkirim"),  # wajib ada driver
         ("ambil", None, None, None, 0, None, "gagal_terkirim"),  # status khusus antar
         (*ANTAR, 5000, 2, "dikonfirmasi"),  # driver belum boleh ada
+        (*ANTAR, 5000, 2, "menunggu_customer"),  # driver yang batal sudah dilepas
+        ("ambil", None, None, None, 0, None, "menunggu_customer"),  # khusus antar
         (*ANTAR, -1, None, "pending"),  # ongkir negatif
         ("kirim", None, None, None, 0, None, "pending"),  # metode tidak dikenal
     ],

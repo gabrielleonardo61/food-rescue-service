@@ -510,6 +510,72 @@ def test_batal_otomatis_mengakhiri_tawaran_yang_sedang_aktif(db):
         poin_service.tandai_diterima(db, DRIVER_A, tawaran["id"])
 
 
+def driver_batal(conn, order_id, menit_lalu=0):
+    """Hasil order_service.batalkan_tugas: driver dilepas, customer diminta memilih."""
+    conn.execute(
+        "UPDATE orders SET status = 'menunggu_customer', driver_id = NULL, "
+        "waktu_ditugaskan = NULL, waktu_konfirmasi = ? WHERE id = ?",
+        (_waktu(menit_lalu), order_id),
+    )
+
+
+def test_driver_batal_order_dijeda_sampai_customer_melanjutkan(db):
+    order = pesan_antar(db, BUDI)
+    poin_service.tandai_diterima(db, DRIVER_A, tawaran_untuk(DRIVER_A, db)["id"])
+    db.execute(
+        "UPDATE orders SET status = 'ditugaskan', driver_id = ?, waktu_ditugaskan = ? "
+        "WHERE id = ?",
+        (DRIVER_A, _waktu(), order),
+    )
+    driver_batal(db, order)
+
+    assert tawaran_untuk(DRIVER_B, db) is None  # belum ditawarkan sebelum dijawab
+
+    # customer melanjutkan (order_service.lanjutkan_pencarian): 5 menit baru
+    db.execute(
+        "UPDATE orders SET status = 'dikonfirmasi', waktu_konfirmasi = ? WHERE id = ?",
+        (_waktu(), order),
+    )
+    assert tawaran_untuk(DRIVER_A, db) is None  # driver yang batal tidak ditawari lagi
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
+
+
+@pytest.mark.parametrize(
+    "menit_menunggu, status, stok",
+    [(4, "menunggu_customer", 10), (5, "kedaluwarsa", 12)],
+)
+def test_customer_tidak_menjawab_5_menit_batal_tanpa_sanksi(
+    db, menit_menunggu, status, stok
+):
+    order = pesan_antar(db, BUDI, jumlah=2)
+    driver_batal(db, order, menit_lalu=menit_menunggu)
+
+    kejadian = poin_service.bagikan_tawaran(db)
+
+    assert status_order(db, order) == status
+    assert stok_listing(db)[0] == stok
+    assert db.execute("SELECT COUNT(*) FROM riwayat_poin").fetchone()[0] == 0
+    if status == "kedaluwarsa":
+        assert kejadian == [
+            {
+                "jenis": "tanpa_jawaban",
+                "order_id": order,
+                "user_id": BUDI,
+                "judul": "Pesanan dibatalkan",
+                "isi": "Pesanan dibatalkan karena pencarian driver baru tidak "
+                "dilanjutkan dalam 5 menit.",
+            },
+            {
+                "jenis": "tanpa_jawaban",
+                "order_id": order,
+                "user_id": MERCHANT,
+                "judul": "Pesanan dibatalkan",
+                "isi": f"Pesanan #{order} batal karena pencarian driver baru tidak "
+                "dilanjutkan. Stok sudah dikembalikan.",
+            },
+        ]
+
+
 def tugas_berjalan(conn, menit_ditugaskan, jarak_ke_merchant, menit_diantar=None):
     """Order yang sudah diterima driver A, dengan rute ke merchant sepanjang jarak."""
     order = pesan_antar(conn, BUDI)
