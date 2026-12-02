@@ -117,7 +117,8 @@ def catat_poin(
 def get_tawaran(driver_id: int, conn=None) -> dict | None:
     """Notifikasi order aktif untuk driver ini, atau None. Tanpa poin.
 
-    Membagikan tawaran yang tertunda lebih dulu. Isi: id, order_id, sisa_detik,
+    Hanya membaca; tawaran dibagikan penjadwal lewat bagikan_tawaran(), jadi polling
+    driver tidak mengulang putaran pembagian. Isi: id, order_id, sisa_detik,
     batas_detik, nama_menu, kategori, jumlah, berat_total_gram (None jika merchant
     belum mengisi berat), nama_merchant, alamat_merchant, alamat_antar, pendapatan
     (bagian driver dari ongkir), jarak_meter, durasi_detik, legs, titik (lat/lng
@@ -126,7 +127,6 @@ def get_tawaran(driver_id: int, conn=None) -> dict | None:
     own_conn = conn is None
     conn = conn or get_connection()
     try:
-        bagikan_tawaran(conn)
         row = conn.execute(
             _SELECT_TAWARAN + " WHERE t.driver_id = ? AND t.status = 'aktif'",
             (driver_id,),
@@ -201,7 +201,7 @@ def tandai_diterima(conn: sqlite3.Connection, driver_id: int, tawaran_id: int) -
 
 
 def get_rute_tugas(driver_id: int, conn=None) -> dict | None:
-    """Rute order yang sedang dibawa driver untuk ui_peta.peta_driver(), atau None."""
+    """Rute order yang sedang dibawa driver untuk peta navigasi, atau None."""
     own_conn = conn is None
     conn = conn or get_connection()
     try:
@@ -261,8 +261,8 @@ def bagikan_tawaran(conn=None) -> list[dict]:
 
     Dipanggil penjadwal setiap 5 detik dan oleh order_service setelah merchant
     mengonfirmasi pesanan antar atau driver membatalkan tugas (di luar transaksi,
-    karena rute dihitung ke Google). get_tawaran() dan lewati_tawaran() juga
-    memanggilnya. Jika putaran lain sedang berjalan, langsung kembali dengan [].
+    karena rute dihitung ke Google). lewati_tawaran() juga memanggilnya. Jika
+    putaran lain sedang berjalan, langsung kembali dengan [].
 
     Setiap kejadian: user_id (penerima), jenis ("tawaran_baru" untuk driver,
     "tanpa_driver" untuk customer dan merchant), order_id, judul, isi. Tanpa poin.
@@ -321,12 +321,23 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
                 ORDER BY {_poin_sql("o.customer_id")} DESC, o.waktu_konfirmasi, o.id""",
             (_teks(sekarang),),
         ).fetchall()
-        rencana, dipilih = [], []
+        # Dibaca sekali per putaran, bukan per order: driver yang bisa ditawari dan
+        # pasangan order-driver yang pernah ditawarkan (status apa pun).
+        drivers = _driver_tersedia(conn, sekarang)
+        pernah = {
+            (row[0], row[1])
+            for row in conn.execute(
+                "SELECT order_id, driver_id FROM tawaran "
+                f"WHERE order_id IN ({_ORDER_MENUNGGU})",
+                (_teks(sekarang),),
+            )
+        }
+        rencana, dipilih = [], set()
         for order in orders:
-            driver = _driver_terbaik(conn, order["id"], sekarang, dipilih)
+            driver = _driver_terbaik(order, drivers, pernah, dipilih)
             if driver is not None:
                 rencana.append((order, driver))
-                dipilih.append(driver["id"])
+                dipilih.add(driver["id"])
 
     # Catatan rute gagal yang jedanya sudah lewat tidak dibutuhkan lagi.
     jam = time.monotonic()
@@ -471,13 +482,10 @@ def _hukum_driver_telat(conn: sqlite3.Connection, sekarang: datetime) -> None:
             catat_poin(conn, order["driver_id"], "driver_telat", order["id"])
 
 
-def _driver_terbaik(
-    conn: sqlite3.Connection, order_id: int, sekarang: datetime, kecuali: list[int]
-) -> sqlite3.Row | None:
-    """Driver diterima dan online yang bebas dan belum pernah ditawari order ini.
+def _driver_tersedia(conn: sqlite3.Connection, sekarang: datetime) -> list[sqlite3.Row]:
+    """Driver diterima dan online yang tidak membawa order dan tidak sedang ditawari.
 
     Poin tertinggi didahulukan; jika sama, yang paling lama tidak mendapat order.
-    `kecuali`: driver yang sudah dipilih untuk order lain di putaran yang sama.
     """
     return conn.execute(
         f"""SELECT u.id, ld.lat, ld.lng
@@ -486,15 +494,40 @@ def _driver_terbaik(
               AND {pendaftaran_service.status_terakhir_sql("u.id")} = 'diterima'
               AND u.id NOT IN (SELECT driver_id FROM orders
                                WHERE status IN ('ditugaskan', 'diantar'))
-              AND u.id NOT IN (SELECT driver_id FROM tawaran
-                               WHERE status = 'aktif' OR order_id = ?)
-              AND u.id NOT IN (SELECT value FROM json_each(?))
+              AND u.id NOT IN (SELECT driver_id FROM tawaran WHERE status = 'aktif')
             ORDER BY {_poin_sql("u.id")} DESC,
                      (SELECT MAX(waktu_ditugaskan) FROM orders WHERE driver_id = u.id),
-                     u.id
-            LIMIT 1""",
-        (_teks(sekarang - _BATAS_ONLINE), order_id, json.dumps(kecuali)),
-    ).fetchone()
+                     u.id""",
+        (_teks(sekarang - _BATAS_ONLINE),),
+    ).fetchall()
+
+
+def _driver_terbaik(
+    order: sqlite3.Row,
+    drivers: list[sqlite3.Row],
+    pernah: set[tuple[int, int]],
+    dipilih: set[int],
+) -> sqlite3.Row | None:
+    """Driver pertama dari _driver_tersedia() yang belum pernah ditawari order ini
+    dan belum dipilih untuk order lain di putaran yang sama.
+
+    Driver yang garis lurusnya ke merchant lalu ke customer sudah lebih dari batas
+    jarak dilewati tanpa bertanya ke Google, karena rute jalan tidak lebih pendek.
+    """
+    merchant = (order["lat_merchant"], order["lng_merchant"])
+    ke_customer = lokasi_service.jarak_garis_lurus(
+        merchant, (order["lat_antar"], order["lng_antar"])
+    )
+    # 1% kelonggaran: haversine (bumi bulat) dan titik yang digeser Google ke jalan
+    # terdekat bisa membuat garis lurus sedikit lebih panjang dari rute sebenarnya.
+    batas = _BATAS_JARAK_METER * 1.01 - ke_customer
+    for driver in drivers:
+        if driver["id"] in dipilih or (order["id"], driver["id"]) in pernah:
+            continue
+        posisi = (driver["lat"], driver["lng"])
+        if lokasi_service.jarak_garis_lurus(posisi, merchant) <= batas:
+            return driver
+    return None
 
 
 def _poin_sql(kolom_user: str) -> str:

@@ -20,10 +20,6 @@ def _get_daily_records_df(food_item_id: int, conn=None) -> pd.DataFrame:
     return df
 
 
-def hitung_surplus(produksi: int, terjual: int) -> int:
-    return max(0, produksi - terjual)
-
-
 def get_surplus_summary(food_item_id: int, conn=None) -> dict | None:
     df = _get_daily_records_df(food_item_id, conn)
     if df.empty:

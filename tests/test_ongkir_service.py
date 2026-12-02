@@ -91,6 +91,25 @@ def test_perkiraan_ongkir_gagal_minta_coba_lagi(db, monkeypatch, error):
         ongkir_service.perkiraan_ongkir(1, -6.25, 106.82, db)
 
 
+def test_titik_sama_google_ditanya_sekali_dan_gagal_dicoba_lagi(db, monkeypatch):
+    panggilan = []
+
+    def rute(titik):
+        panggilan.append(titik)
+        if len(panggilan) == 1:
+            raise requests.ConnectionError("jaringan putus")
+        return {"jarak_meter": 6200, "durasi_detik": 900}
+
+    monkeypatch.setattr(lokasi_service, "hitung_rute", rute)
+    with pytest.raises(ValueError, match="coba lagi"):
+        ongkir_service.perkiraan_ongkir(1, -6.25, 106.82, db)
+    lihat = ongkir_service.perkiraan_ongkir(1, -6.25, 106.82, db)  # customer melihat
+    pesan = ongkir_service.perkiraan_ongkir(1, -6.25, 106.82, db)  # lalu memesan
+
+    assert lihat == pesan == {"jarak_meter": 6200, "ongkir": 15500}
+    assert len(panggilan) == 2  # gagal sekali, lalu satu rute untuk keduanya
+
+
 def test_perkiraan_ongkir_toko_tanpa_lokasi_atau_listing_tidak_ada(db, monkeypatch):
     monkeypatch.setattr(lokasi_service, "hitung_rute", pytest.fail)
     with pytest.raises(ValueError, match="Listing tidak ditemukan"):
