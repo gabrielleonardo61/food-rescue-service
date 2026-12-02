@@ -187,7 +187,8 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
     antar yang menunggu driver.
 
     Posisi driver sengaja dicatat kemarin, jadi driver dianggap offline dan Google
-    tidak dipanggil sampai halaman Driver dibuka. Poin dicatat lewat catat_poin supaya
+    tidak dipanggil sampai posisi driver diperbarui. Ongkir 8000 = tarif dasar, karena
+    semua alamat demo kurang dari 4 km dari toko. Poin dicatat lewat catat_poin supaya
     sesuai aturan: driver2 85, Nadia 85 (order-nya ditawarkan setelah order Dimas).
     Order antar batal otomatis 5 menit setelah dikonfirmasi jika tidak ada driver yang
     menerima, jadi jalankan seed ulang sesaat sebelum mencoba alur driver.
@@ -211,7 +212,7 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
     pesan_antar = (
         "INSERT INTO orders (listing_id, customer_id, jumlah, status, pickup_code, "
         "waktu_pesan, waktu_konfirmasi, metode, alamat_antar, lat_antar, lng_antar, "
-        "ongkir, driver_id) VALUES (?, ?, 1, ?, ?, ?, ?, 'antar', ?, ?, ?, 5000, ?)"
+        "ongkir, driver_id) VALUES (?, ?, 1, ?, ?, ?, ?, 'antar', ?, ?, ?, 8000, ?)"
     )
     nadia = users["customer2_id"]
     alamat_nadia = ("Jl. Cikini Raya No. 8, Menteng", -6.1912, 106.8394)

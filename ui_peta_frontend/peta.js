@@ -290,7 +290,7 @@ function hitungMundur(inst) {
   inst.detik.textContent = sisa;
   inst.cincinIsi.style.strokeDasharray = KELILING_CINCIN;
   inst.cincinIsi.style.strokeDashoffset = KELILING_CINCIN * (1 - sisa / inst.batasDetik);
-  inst.kartu.classList.toggle("frp-genting", sisa <= 30);
+  inst.kartu.classList.toggle("frp-genting", sisa <= 10);
   if (sisa === 0) {
     inst.kartu.classList.add("frp-habis");
     inst.label.textContent = "Waktu habis, order dialihkan";
