@@ -95,6 +95,12 @@ def pesan_antar(conn, customer_id, menit_konfirmasi_lalu=1, jumlah=2):
     ).lastrowid
 
 
+def tawaran_untuk(driver_id, conn):
+    """Satu putaran pembagian (pekerjaan penjadwal), lalu notifikasi driver ini."""
+    poin_service.bagikan_tawaran(conn)
+    return poin_service.get_tawaran(driver_id, conn)
+
+
 def status_tawaran(conn, tawaran_id):
     return conn.execute(
         "SELECT status FROM tawaran WHERE id = ?", (tawaran_id,)
@@ -172,8 +178,8 @@ def test_tawaran_ke_driver_berpoin_tertinggi(db, rute_palsu):
     order = pesan_antar(db, BUDI)
     poin_service.catat_poin(db, DRIVER_A, "driver_batal_ditugaskan", order)  # A: 90
 
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
     # rute: posisi driver B -> toko merchant -> lokasi customer
     assert rute_palsu == [[(-6.22, 106.8), (-6.20, 106.8), (-6.25, 106.82)]]
 
@@ -186,7 +192,7 @@ def test_poin_sama_driver_paling_lama_menganggur_didahulukan(db):
         (DRIVER_A, _waktu(10), sebelumnya),
     )
     order = pesan_antar(db, BUDI)
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
 
 
 def driver_b_offline(conn):
@@ -201,7 +207,7 @@ def test_order_customer_berpoin_lebih_tinggi_didahulukan(db):
     budi = pesan_antar(db, BUDI, menit_konfirmasi_lalu=1)
     driver_b_offline(db)
 
-    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == budi
+    assert tawaran_untuk(DRIVER_A, db)["order_id"] == budi
 
 
 def test_poin_customer_sama_yang_lebih_dulu_dikonfirmasi_didahulukan(db):
@@ -209,7 +215,7 @@ def test_poin_customer_sama_yang_lebih_dulu_dikonfirmasi_didahulukan(db):
     sari = pesan_antar(db, SARI, menit_konfirmasi_lalu=3)
     driver_b_offline(db)
 
-    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == sari
+    assert tawaran_untuk(DRIVER_A, db)["order_id"] == sari
 
 
 def test_driver_offline_atau_sedang_mengantar_tidak_ditawari(db):
@@ -224,53 +230,53 @@ def test_driver_offline_atau_sedang_mengantar_tidak_ditawari(db):
     )
     pesan_antar(db, BUDI)
 
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
-    assert poin_service.get_tawaran(DRIVER_B, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_B, db) is None
 
 
 def test_lewati_pindah_ke_driver_berikutnya_dan_tidak_kembali(db):
     order = pesan_antar(db, BUDI)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
     poin_service.lewati_tawaran(DRIVER_A, tawaran["id"], db)
 
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_A, db) is None
     with pytest.raises(ValueError):
         poin_service.lewati_tawaran(DRIVER_A, tawaran["id"], db)
 
 
 def test_tawaran_kedaluwarsa_setelah_30_detik(db):
     order = pesan_antar(db, BUDI)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
     db.execute(
         "UPDATE tawaran SET waktu = ? WHERE id = ?", (_waktu(31 / 60), tawaran["id"])
     )
 
     with pytest.raises(ValueError):
         poin_service.tandai_diterima(db, DRIVER_A, tawaran["id"])
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
     assert status_tawaran(db, tawaran["id"]) == "kedaluwarsa"
 
 
 def test_order_dibatalkan_menghentikan_tawaran(db):
     order = pesan_antar(db, BUDI)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
     db.execute("UPDATE orders SET status = 'dibatalkan' WHERE id = ?", (order,))
 
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
     assert status_tawaran(db, tawaran["id"]) == "kedaluwarsa"
 
 
 def test_merchant_tanpa_lokasi_toko_tidak_dibagikan(db, rute_palsu):
     db.execute("DELETE FROM lokasi_user WHERE user_id = ?", (MERCHANT,))
     pesan_antar(db, BUDI)
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
     assert rute_palsu == []
 
 
 def test_isi_notifikasi_lengkap_tanpa_poin(db):
     pesan_antar(db, BUDI, jumlah=3)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
 
     assert tawaran["berat_total_gram"] == 1200  # 3 porsi x 400 g
     assert (tawaran["nama_menu"], tawaran["kategori"]) == (
@@ -287,7 +293,7 @@ def test_isi_notifikasi_lengkap_tanpa_poin(db):
 
 def test_terima_tawaran_lalu_rute_navigasi(db):
     order = pesan_antar(db, BUDI)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
     assert poin_service.tandai_diterima(db, DRIVER_A, tawaran["id"]) == order
     # bagian order_service (Peran 3): order berpindah ke driver
     db.execute(
@@ -299,7 +305,7 @@ def test_terima_tawaran_lalu_rute_navigasi(db):
     rute = poin_service.get_rute_tugas(DRIVER_A, db)
     assert (rute["status"], len(rute["legs"])) == ("ke_merchant", 2)
     assert rute["tujuan"] == {"nama": "Warung", "alamat": "Jl. Kenanga 1"}
-    assert poin_service.get_tawaran(DRIVER_A, db) is None  # sibuk, tidak ditawari
+    assert tawaran_untuk(DRIVER_A, db) is None  # sibuk, tidak ditawari
 
     db.execute("UPDATE orders SET status = 'diantar' WHERE id = ?", (order,))
     rute = poin_service.get_rute_tugas(DRIVER_A, db)
@@ -330,7 +336,7 @@ def test_google_dipanggil_di_luar_transaksi(db, monkeypatch):
         lambda titik: saat_dipanggil.append(db.in_transaction) or RUTE,
     )
     pesan_antar(db, BUDI)
-    assert poin_service.get_tawaran(DRIVER_A, db) is not None
+    assert tawaran_untuk(DRIVER_A, db) is not None
     assert saat_dipanggil == [False]
 
 
@@ -344,8 +350,8 @@ def test_satu_rute_gagal_tidak_menahan_order_lain(db, monkeypatch):
         return RUTE
 
     monkeypatch.setattr(lokasi_service, "hitung_rute", rute)
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == budi
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == budi
+    assert tawaran_untuk(DRIVER_A, db) is None
     status = db.execute("SELECT status FROM orders WHERE id = ?", (sari,)).fetchone()[0]
     assert status == "dikonfirmasi"  # tetap menunggu driver
 
@@ -354,7 +360,7 @@ def test_tanpa_kunci_google_halaman_driver_tidak_error(db, monkeypatch, caplog):
     monkeypatch.setattr(lokasi_service, "hitung_rute", HITUNG_RUTE_ASLI)
     monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
     pesan_antar(db, BUDI)
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
     assert "GOOGLE_MAPS_API_KEY" in caplog.text
 
 
@@ -371,7 +377,7 @@ def test_rute_gagal_tidak_dicoba_ulang_dalam_semenit(db, monkeypatch):
     )
     pesan_antar(db, BUDI)
     for _ in range(3):  # tiga kali polling halaman Driver
-        assert poin_service.get_tawaran(DRIVER_A, db) is None
+        assert tawaran_untuk(DRIVER_A, db) is None
     assert len(panggilan) == 1
 
 
@@ -392,7 +398,7 @@ def test_order_batal_saat_rute_dihitung_tidak_jadi_ditawarkan(db, monkeypatch):
         return RUTE
 
     monkeypatch.setattr(lokasi_service, "hitung_rute", rute_sambil_batal)
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
     assert db.execute("SELECT COUNT(*) FROM tawaran").fetchone()[0] == 0
 
 
@@ -407,9 +413,9 @@ def test_driver_dengan_rute_lebih_dari_20_km_tidak_ditawari(db, monkeypatch):
     monkeypatch.setattr(lokasi_service, "hitung_rute", rute)
     order = pesan_antar(db, BUDI)
 
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_A, db) is None
     assert panggilan.count((-6.21, 106.8)) == 1  # tidak dihitung ulang ke Google
     status = db.execute(
         "SELECT status FROM tawaran WHERE driver_id = ?", (DRIVER_A,)
@@ -425,7 +431,7 @@ def test_driver_jauh_tetap_bisa_ditawari_order_lain(db, monkeypatch):
         return {**RUTE, "jarak_meter": 25_000 if titik[-1] == (-6.25, 106.82) else 3000}
 
     monkeypatch.setattr(lokasi_service, "hitung_rute", rute)
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
     dekat = db.execute(
         "INSERT INTO orders (listing_id, customer_id, jumlah, status, waktu_pesan, "
         "waktu_konfirmasi, metode, alamat_antar, lat_antar, lng_antar, ongkir) "
@@ -433,8 +439,33 @@ def test_driver_jauh_tetap_bisa_ditawari_order_lain(db, monkeypatch):
         "8000)",
         (SARI, _waktu(), _waktu()),
     ).lastrowid
-    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == dekat
+    assert tawaran_untuk(DRIVER_A, db)["order_id"] == dekat
     assert jauh != dekat
+
+
+def test_driver_jauh_garis_lurus_tidak_ditanyakan_ke_google(db, rute_palsu):
+    # A (id lebih kecil) biasanya didahulukan, tetapi sekitar 28 km dari toko.
+    db.execute("UPDATE lokasi_user SET lat = -6.45 WHERE user_id = ?", (DRIVER_A,))
+    order = pesan_antar(db, BUDI)
+
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order  # putaran pertama
+    assert all(titik[0] != (-6.45, 106.8) for titik in rute_palsu)
+    assert (
+        db.execute(
+            "SELECT COUNT(*) FROM tawaran WHERE driver_id = ?", (DRIVER_A,)
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_get_tawaran_hanya_membaca(db, rute_palsu):
+    order = pesan_antar(db, BUDI)
+
+    assert poin_service.get_tawaran(DRIVER_A, db) is None  # belum ada putaran
+    assert rute_palsu == []
+    assert db.execute("SELECT COUNT(*) FROM tawaran").fetchone()[0] == 0
+    poin_service.bagikan_tawaran(db)
+    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == order
 
 
 def stok_listing(conn):
@@ -457,7 +488,7 @@ def test_order_tanpa_driver_5_menit_batal_otomatis_dan_stok_kembali(db):
         (BUDI, _waktu(30), _waktu(30)),
     ).lastrowid
 
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
 
     assert status_order(db, lama) == "kedaluwarsa"
     assert tuple(stok_listing(db)) == (2, "aktif")
@@ -468,12 +499,12 @@ def test_order_tanpa_driver_5_menit_batal_otomatis_dan_stok_kembali(db):
 
 def test_batal_otomatis_mengakhiri_tawaran_yang_sedang_aktif(db):
     order = pesan_antar(db, BUDI, menit_konfirmasi_lalu=4)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
     db.execute(
         "UPDATE orders SET waktu_konfirmasi = ? WHERE id = ?", (_waktu(6), order)
     )
 
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_A, db) is None
     assert status_tawaran(db, tawaran["id"]) == "kedaluwarsa"
     with pytest.raises(ValueError):
         poin_service.tandai_diterima(db, DRIVER_A, tawaran["id"])
@@ -521,7 +552,7 @@ def test_driver_telat_ke_merchant_kena_sanksi_sekali(
 ):
     order = tugas_berjalan(db, menit_ditugaskan, jarak_ke_merchant, menit_diantar)
     for _ in range(2):  # dua kali polling: sanksi tetap sekali
-        poin_service.get_tawaran(DRIVER_B, db)
+        tawaran_untuk(DRIVER_B, db)
 
     assert poin_service._poin(db, DRIVER_A) == (95 if telat else 100)
     assert status_order(db, order) in ("ditugaskan", "diantar")  # tetap berlanjut
@@ -547,8 +578,8 @@ def test_hanya_driver_yang_diterima_ditawari_order(db, pendaftaran):
         terima_pendaftaran(db, DRIVER_A, kuartal, status)
     order = pesan_antar(db, BUDI)
 
-    assert poin_service.get_tawaran(DRIVER_A, db) is None
-    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_A, db) is None
+    assert tawaran_untuk(DRIVER_B, db)["order_id"] == order
 
 
 def test_driver_ditolak_lalu_diterima_kuartal_berikutnya_ditawari(db):
@@ -557,7 +588,7 @@ def test_driver_ditolak_lalu_diterima_kuartal_berikutnya_ditawari(db):
     terima_pendaftaran(db, DRIVER_A, "2026-Q4", "diterima")
     order = pesan_antar(db, BUDI)
 
-    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_A, db)["order_id"] == order
 
 
 # ---------- pembagian berbasis kejadian dan notifikasi push (bagian D) ----------
@@ -601,7 +632,7 @@ def test_tawaran_habis_30_detik_kejadian_untuk_driver_berikutnya(db, terkirim):
 
 def test_lewati_langsung_ditawarkan_ke_driver_berikutnya(db, terkirim):
     order = pesan_antar(db, BUDI)
-    tawaran = poin_service.get_tawaran(DRIVER_A, db)
+    tawaran = tawaran_untuk(DRIVER_A, db)
     poin_service.lewati_tawaran(DRIVER_A, tawaran["id"], db)
 
     assert [k["user_id"] for k in terkirim] == [DRIVER_A, DRIVER_B]
@@ -655,7 +686,7 @@ def test_pengirim_push_gagal_tidak_menghentikan_pembagian(db, monkeypatch, caplo
     monkeypatch.setattr(poin_service, "_pengirim", rusak)
     order = pesan_antar(db, BUDI)
 
-    assert poin_service.get_tawaran(DRIVER_A, db)["order_id"] == order
+    assert tawaran_untuk(DRIVER_A, db)["order_id"] == order
     assert "Notifikasi push gagal dikirim" in caplog.text
 
 
@@ -663,9 +694,9 @@ def test_putaran_yang_sedang_berjalan_tidak_diulang_bersamaan(db, rute_palsu):
     pesan_antar(db, BUDI)
     with poin_service._kunci_bagikan:  # seolah penjadwal sedang membagikan
         assert poin_service.bagikan_tawaran(db) == []
-        assert poin_service.get_tawaran(DRIVER_A, db) is None
+        assert tawaran_untuk(DRIVER_A, db) is None
     assert rute_palsu == []
-    assert poin_service.get_tawaran(DRIVER_A, db) is not None  # kunci dilepas
+    assert tawaran_untuk(DRIVER_A, db) is not None  # kunci dilepas
 
 
 def test_dua_thread_membagikan_bersamaan_google_dipanggil_sekali(
@@ -708,6 +739,18 @@ def test_dua_thread_membagikan_bersamaan_google_dipanggil_sekali(
     conn = connection.get_connection()
     assert conn.execute("SELECT COUNT(*) FROM tawaran").fetchone()[0] == 1
     conn.close()
+
+
+def test_driver_dibaca_sekali_per_putaran(db, rute_palsu):
+    for customer in (BUDI, SARI, BUDI):
+        pesan_antar(db, customer)
+    perintah = []
+    db.set_trace_callback(perintah.append)
+    poin_service.bagikan_tawaran(db)
+    db.set_trace_callback(None)
+
+    assert sum("JOIN lokasi_user ld" in sql for sql in perintah) == 1
+    assert len(rute_palsu) == 2  # 3 order, 2 driver: tiap driver satu tawaran
 
 
 def test_query_rutin_memakai_indeks(db):

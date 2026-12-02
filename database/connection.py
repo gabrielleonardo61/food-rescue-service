@@ -33,11 +33,13 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Jalankan schema.sql untuk membuat tabel jika belum ada."""
+    """Jalankan schema.sql untuk membuat tabel dan indeks yang belum ada."""
+    baru = not os.path.exists(DB_PATH)
     conn = get_connection()
-    with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
-        conn.executescript(f.read())
-    conn.commit()
+    if not baru:  # DB baru sudah dibuat lengkap oleh get_connection()
+        with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
+            conn.executescript(f.read())
+        conn.commit()
     conn.close()
 
 
