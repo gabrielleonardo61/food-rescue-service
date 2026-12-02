@@ -1,6 +1,6 @@
 -- database/schema.sql
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 3;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
+PRAGMA user_version = 4;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,12 +55,14 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_id INTEGER NOT NULL,
     jumlah INTEGER NOT NULL CHECK (jumlah >= 1),
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'dikonfirmasi', 'ditugaskan', 'diantar',
-                          'selesai', 'dibatalkan', 'kedaluwarsa', 'gagal_terkirim')),
+        CHECK (status IN ('pending', 'dikonfirmasi', 'menunggu_customer', 'ditugaskan',
+                          'diantar', 'selesai', 'dibatalkan', 'kedaluwarsa',
+                          'gagal_terkirim')),
     sudah_diverifikasi BOOLEAN NOT NULL DEFAULT 0,
     pickup_code TEXT UNIQUE,              -- NULL saat pending, diisi saat dikonfirmasi
     waktu_pesan DATETIME NOT NULL,
-    waktu_konfirmasi DATETIME,            -- NULL sampai merchant konfirmasi
+    waktu_konfirmasi DATETIME,            -- NULL sampai merchant konfirmasi; diisi ulang
+                                          -- saat driver batal dan saat pencarian dilanjutkan
     waktu_selesai DATETIME,               -- NULL sampai pickup selesai
     metode TEXT NOT NULL DEFAULT 'ambil' CHECK (metode IN ('ambil', 'antar')),
     alamat_antar TEXT,                    -- wajib jika antar
@@ -81,7 +83,11 @@ CREATE TABLE IF NOT EXISTS orders (
     -- driver tercatat sejak mengambil tugas, jadi status ini hanya ada di pesanan antar;
     -- gagal_terkirim: driver menandai terkirim di luar toleransi titik antar
     CHECK (status NOT IN ('ditugaskan', 'diantar', 'gagal_terkirim') OR driver_id IS NOT NULL),
-    CHECK (status NOT IN ('pending', 'dikonfirmasi') OR driver_id IS NULL)
+    CHECK (status NOT IN ('pending', 'dikonfirmasi', 'menunggu_customer')
+           OR driver_id IS NULL),
+    -- menunggu_customer: driver batal sebelum mengambil makanan, customer memilih
+    -- melanjutkan pencarian atau batal
+    CHECK (status != 'menunggu_customer' OR metode = 'antar')
 );
 
 -- dibaca di setiap putaran pembagian tawaran (tiap 5 detik), statistik driver, dan beranda
