@@ -1,6 +1,6 @@
 -- database/schema.sql
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 2;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
+PRAGMA user_version = 4;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL CHECK (role IN ('merchant', 'customer', 'driver')),
     alamat TEXT                           -- lokasi merchant (tempat ambil/jemput)
 );
+
+-- calon driver dicari per role di setiap putaran pembagian tawaran
+CREATE INDEX IF NOT EXISTS users_per_role ON users (role);
 
 CREATE TABLE IF NOT EXISTS food_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,18 +46,23 @@ CREATE TABLE IF NOT EXISTS listings (
     FOREIGN KEY (food_item_id) REFERENCES food_items(id)
 );
 
+-- beranda dan daftar listing hanya membaca listing aktif
+CREATE INDEX IF NOT EXISTS listings_per_status ON listings (status);
+
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     listing_id INTEGER NOT NULL,
     customer_id INTEGER NOT NULL,
     jumlah INTEGER NOT NULL CHECK (jumlah >= 1),
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'dikonfirmasi', 'ditugaskan', 'diantar',
-                          'selesai', 'dibatalkan', 'kedaluwarsa')),
+        CHECK (status IN ('pending', 'dikonfirmasi', 'menunggu_customer', 'ditugaskan',
+                          'diantar', 'selesai', 'dibatalkan', 'kedaluwarsa',
+                          'gagal_terkirim')),
     sudah_diverifikasi BOOLEAN NOT NULL DEFAULT 0,
     pickup_code TEXT UNIQUE,              -- NULL saat pending, diisi saat dikonfirmasi
     waktu_pesan DATETIME NOT NULL,
-    waktu_konfirmasi DATETIME,            -- NULL sampai merchant konfirmasi
+    waktu_konfirmasi DATETIME,            -- NULL sampai merchant konfirmasi; diisi ulang
+                                          -- saat driver batal dan saat pencarian dilanjutkan
     waktu_selesai DATETIME,               -- NULL sampai pickup selesai
     metode TEXT NOT NULL DEFAULT 'ambil' CHECK (metode IN ('ambil', 'antar')),
     alamat_antar TEXT,                    -- wajib jika antar
@@ -72,10 +80,20 @@ CREATE TABLE IF NOT EXISTS orders (
                                 AND lng_antar IS NULL AND ongkir = 0 AND driver_id IS NULL)),
     CHECK (metode = 'ambil' OR (alamat_antar IS NOT NULL AND trim(alamat_antar) != ''
                                 AND lat_antar IS NOT NULL AND lng_antar IS NOT NULL)),
-    -- driver tercatat sejak mengambil tugas, jadi dua status ini hanya ada di pesanan antar
-    CHECK (status NOT IN ('ditugaskan', 'diantar') OR driver_id IS NOT NULL),
-    CHECK (status NOT IN ('pending', 'dikonfirmasi') OR driver_id IS NULL)
+    -- driver tercatat sejak mengambil tugas, jadi status ini hanya ada di pesanan antar;
+    -- gagal_terkirim: driver menandai terkirim di luar toleransi titik antar
+    CHECK (status NOT IN ('ditugaskan', 'diantar', 'gagal_terkirim') OR driver_id IS NOT NULL),
+    CHECK (status NOT IN ('pending', 'dikonfirmasi', 'menunggu_customer')
+           OR driver_id IS NULL),
+    -- menunggu_customer: driver batal sebelum mengambil makanan, customer memilih
+    -- melanjutkan pencarian atau batal
+    CHECK (status != 'menunggu_customer' OR metode = 'antar')
 );
+
+-- dibaca di setiap putaran pembagian tawaran (tiap 5 detik), statistik driver, dan beranda
+CREATE INDEX IF NOT EXISTS orders_per_status ON orders (status);
+CREATE INDEX IF NOT EXISTS orders_per_driver ON orders (driver_id);
+CREATE INDEX IF NOT EXISTS orders_per_customer ON orders (customer_id);
 
 -- Satu-satunya sumber Poin Pengantaran: poin = 100 + SUM(perubahan) per user.
 -- Sengaja tidak disimpan di users, supaya tidak ikut ke objek User di halaman;
@@ -91,6 +109,10 @@ CREATE TABLE IF NOT EXISTS riwayat_poin (
     FOREIGN KEY (order_id) REFERENCES orders(id)
 );
 
+-- poin dihitung per user dan sanksi telat dicek per order di setiap putaran
+CREATE INDEX IF NOT EXISTS riwayat_poin_per_user ON riwayat_poin (user_id);
+CREATE INDEX IF NOT EXISTS riwayat_poin_per_order ON riwayat_poin (order_id);
+
 -- Lokasi toko merchant dan posisi terakhir driver. Driver dianggap online selama
 -- posisinya diperbarui dalam 2 menit terakhir (lihat services/poin_service.py).
 CREATE TABLE IF NOT EXISTS lokasi_user (
@@ -101,14 +123,16 @@ CREATE TABLE IF NOT EXISTS lokasi_user (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Notifikasi order: satu order ditawarkan ke satu driver selama 2 menit.
+-- Notifikasi order: satu order ditawarkan ke satu driver selama 30 detik.
 -- Order yang dilewati atau tidak direspons tidak ditawarkan lagi ke driver yang sama.
+-- terlalu_jauh: rute driver -> merchant -> customer lebih dari 20 km, tidak pernah tampil
+-- ke driver; dicatat supaya rutenya tidak dihitung ulang ke Google.
 CREATE TABLE IF NOT EXISTS tawaran (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id INTEGER NOT NULL,
     driver_id INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'aktif'
-        CHECK (status IN ('aktif', 'diterima', 'dilewati', 'kedaluwarsa')),
+        CHECK (status IN ('aktif', 'diterima', 'dilewati', 'kedaluwarsa', 'terlalu_jauh')),
     waktu DATETIME NOT NULL,              -- saat ditawarkan
     jarak_meter INTEGER NOT NULL CHECK (jarak_meter >= 0),   -- driver -> merchant -> customer
     durasi_detik INTEGER NOT NULL CHECK (durasi_detik >= 0),
@@ -123,3 +147,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS tawaran_aktif_per_order ON tawaran (order_id)
     WHERE status = 'aktif';
 CREATE UNIQUE INDEX IF NOT EXISTS tawaran_aktif_per_driver ON tawaran (driver_id)
     WHERE status = 'aktif';
+-- tawaran aktif dicari di setiap putaran pembagian
+CREATE INDEX IF NOT EXISTS tawaran_per_status ON tawaran (status);
+
+-- Token Firebase Cloud Messaging per HP untuk notifikasi push. Satu user boleh punya
+-- beberapa HP; HP yang dipakai login akun lain cukup memindahkan user_id-nya.
+CREATE TABLE IF NOT EXISTS perangkat (
+    token TEXT NOT NULL PRIMARY KEY CHECK (trim(token) != ''),
+    user_id INTEGER NOT NULL,
+    diperbarui DATETIME NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Pendaftaran merchant/driver lewat form yang dinilai otomatis (services/pendaftaran_service.py).
+-- Hanya dibuka 14 hari pertama tiap kuartal; satu pengajuan per user per kuartal, jadi yang
+-- ditolak baru bisa mengajukan lagi di kuartal berikutnya. Status akun = pengajuan terakhir.
+CREATE TABLE IF NOT EXISTS pendaftaran (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    role_diajukan TEXT NOT NULL CHECK (role_diajukan IN ('merchant', 'driver')),
+    kuartal TEXT NOT NULL CHECK (kuartal GLOB '[0-9][0-9][0-9][0-9]-Q[1-4]'),  -- 2027-Q1
+    data TEXT NOT NULL CHECK (json_valid(data) AND json_type(data) = 'object'),  -- isi form
+    status TEXT NOT NULL CHECK (status IN ('diterima', 'ditolak')),
+    alasan TEXT NOT NULL DEFAULT '[]'     -- JSON array alasan penolakan
+        CHECK (json_valid(alasan) AND json_type(alasan) = 'array'),
+    waktu DATETIME NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    UNIQUE (user_id, kuartal),
+    -- ditolak selalu punya alasan, diterima tidak
+    CHECK ((status = 'diterima') = (json_array_length(alasan) = 0))
+);

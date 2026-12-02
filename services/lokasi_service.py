@@ -1,5 +1,6 @@
 # services/lokasi_service.py
 # Lokasi merchant/driver dan perhitungan rute lewat Google Routes API (Peran 2).
+import math
 import os
 import sqlite3
 from datetime import datetime
@@ -8,6 +9,7 @@ import requests
 
 from database.connection import get_connection
 
+_TOLERANSI_ANTAR_METER = 100  # GPS HP biasanya meleset 10-50 m
 ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 _FIELD_MASK = (
     "routes.distanceMeters,routes.duration,routes.legs.distanceMeters,"
@@ -42,6 +44,37 @@ def get_lokasi(user_id: int, conn=None) -> sqlite3.Row | None:
     finally:
         if own_conn:
             conn.close()
+
+
+def di_titik_antar(order_id: int, lat: float, lng: float, conn=None) -> bool:
+    """Apakah posisi driver (lat, lng) dalam toleransi titik antar pesanan ini.
+
+    Dipanggil order_service saat driver menandai terkirim: di luar toleransi
+    berarti 'gagal_terkirim' dan ongkir tidak masuk ke driver.
+    """
+    own_conn = conn is None
+    conn = conn or get_connection()
+    try:
+        row = conn.execute(
+            "SELECT lat_antar, lng_antar FROM orders WHERE id = ? AND metode = 'antar'",
+            (order_id,),
+        ).fetchone()
+    finally:
+        if own_conn:
+            conn.close()
+    if row is None:
+        raise ValueError("Pesanan antar tidak ditemukan.")
+    return jarak_garis_lurus((lat, lng), (row[0], row[1])) <= _TOLERANSI_ANTAR_METER
+
+
+def jarak_garis_lurus(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Jarak garis lurus dua titik (lat, lng) di permukaan bumi (haversine)."""
+    lat1, lng1, lat2, lng2 = map(math.radians, (*a, *b))
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    )
+    return 2 * 6_371_000 * math.asin(math.sqrt(h))
 
 
 def hitung_rute(titik: list[tuple[float, float]]) -> dict:
