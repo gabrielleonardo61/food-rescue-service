@@ -21,6 +21,7 @@ _POIN_AWAL = 100  # sekaligus batas atas; poin = 100 + SUM(riwayat_poin.perubaha
 _DURASI_TAWARAN = timedelta(seconds=30)
 _BATAS_ONLINE = timedelta(minutes=2)  # driver online jika posisinya baru diperbarui
 _BATAS_TANPA_DRIVER = timedelta(minutes=5)  # sejak merchant konfirmasi, lalu batal
+_BATAS_TANPA_JAWABAN = timedelta(minutes=5)  # customer diam setelah driver batal
 _JEDA_SALAH_PENCET = timedelta(minutes=5)  # customer batal sejak driver ditugaskan
 _BATAS_JARAK_METER = 20_000  # rute driver -> merchant -> customer
 _DETIK_PER_KM_KE_MERCHANT = 180  # batas waktu driver sampai merchant: 3 menit/km
@@ -400,28 +401,34 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
 
 
 def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> list[dict]:
-    """Order antar yang 5 menit sejak dikonfirmasi belum mendapat driver menjadi
-    'kedaluwarsa' (pesan untuk customer: sedang tidak ada driver), stok kembali ke
-    listing, tanpa sanksi.
+    """Order antar yang 5 menit sejak dikonfirmasi belum mendapat driver, dan order
+    'menunggu_customer' (driver batal) yang 5 menit tidak dijawab customer, menjadi
+    'kedaluwarsa'. Stok kembali ke listing, tanpa sanksi.
 
     Satu-satunya perubahan status pesanan di luar order_service: ini hasil pembagian
     tawaran, bukan aksi pengguna. Tawaran aktifnya berakhir di _bagikan_tawaran.
     Kembalikan kejadian untuk customer dan merchant.
     """
     tanpa_driver = conn.execute(
-        f"""SELECT o.id, o.customer_id, fi.merchant_id
+        f"""SELECT o.id, o.status, o.customer_id, fi.merchant_id
             FROM orders o
             JOIN listings l ON l.id = o.listing_id
             JOIN food_items fi ON fi.id = l.food_item_id
-            WHERE o.id IN ({_ORDER_MENUNGGU}) AND o.waktu_konfirmasi <= ?""",
-        (_teks(sekarang), _teks(sekarang - _BATAS_TANPA_DRIVER)),
+            WHERE o.status IN ('dikonfirmasi', 'menunggu_customer')
+              AND ((o.id IN ({_ORDER_MENUNGGU}) AND o.waktu_konfirmasi <= ?)
+                   OR (o.status = 'menunggu_customer' AND o.waktu_konfirmasi <= ?))""",
+        (
+            _teks(sekarang),
+            _teks(sekarang - _BATAS_TANPA_DRIVER),
+            _teks(sekarang - _BATAS_TANPA_JAWABAN),
+        ),
     ).fetchall()
     kejadian = []
-    for order_id, customer_id, merchant_id in tanpa_driver:
+    for order_id, status, customer_id, merchant_id in tanpa_driver:
         cursor = conn.execute(
             "UPDATE orders SET status = 'kedaluwarsa' "
-            "WHERE id = ? AND status = 'dikonfirmasi' AND driver_id IS NULL",
-            (order_id,),
+            "WHERE id = ? AND status = ? AND driver_id IS NULL",
+            (order_id, status),
         )
         if cursor.rowcount == 0:
             continue  # sudah diubah proses lain; stok jangan dikembalikan dua kali
@@ -432,19 +439,22 @@ def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> list
                WHERE id = (SELECT listing_id FROM orders WHERE id = ?)""",
             (order_id, order_id),
         )
-        batal = {"jenis": "tanpa_driver", "order_id": order_id}
+        if status == "dikonfirmasi":
+            jenis, sebab = "tanpa_driver", "tidak ada driver"
+            isi = "Sedang tidak ada driver, coba lagi beberapa saat kemudian."
+        else:
+            jenis, sebab = "tanpa_jawaban", "pencarian driver baru tidak dilanjutkan"
+            isi = (
+                "Pesanan dibatalkan karena pencarian driver baru tidak dilanjutkan "
+                "dalam 5 menit."
+            )
+        batal = {"jenis": jenis, "order_id": order_id, "judul": "Pesanan dibatalkan"}
         kejadian += [
-            {
-                **batal,
-                "user_id": customer_id,
-                "judul": "Pesanan dibatalkan",
-                "isi": "Sedang tidak ada driver, coba lagi beberapa saat kemudian.",
-            },
+            {**batal, "user_id": customer_id, "isi": isi},
             {
                 **batal,
                 "user_id": merchant_id,
-                "judul": "Pesanan dibatalkan",
-                "isi": f"Pesanan #{order_id} batal karena tidak ada driver. "
+                "isi": f"Pesanan #{order_id} batal karena {sebab}. "
                 "Stok sudah dikembalikan.",
             },
         ]
