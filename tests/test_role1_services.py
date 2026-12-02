@@ -128,3 +128,22 @@ def test_merchant_cannot_record_other_merchants_menu(db):
 
     with pytest.raises(ValueError):
         add_daily_record(other_id, item_id, "2026-11-29", 20, 15)
+
+
+def test_tanggal_ganda_menjadi_value_error(db):
+    merchant_id, _ = db
+    item_id = add_food_item(merchant_id, "Bakso", "Makanan", 10000)
+    add_daily_record(merchant_id, item_id, "2026-12-01", 10, 8)
+
+    with pytest.raises(ValueError, match="sudah ada"):
+        add_daily_record(merchant_id, item_id, "2026-12-01", 12, 9)
+
+    assert len(get_daily_records(merchant_id)) == 1
+
+
+def test_tanggal_tanpa_tanda_hubung_ditolak(db):
+    merchant_id, _ = db
+    item_id = add_food_item(merchant_id, "Bakso", "Makanan", 10000)
+
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        add_daily_record(merchant_id, item_id, "20261201", 10, 8)
