@@ -179,3 +179,11 @@ def test_berat_tidak_valid_ditolak(db, berat):
             item_id, merchant_id, "Soto", "Makanan", 12000, berat_gram=berat
         )
     assert get_food_items(merchant_id)[0]["berat_gram"] == 300
+
+
+def test_riwayat_menyertakan_id_menu(db):
+    merchant_id, _ = db
+    item_id = add_food_item(merchant_id, "Bakso", "Makanan", 10000)
+    add_daily_record(merchant_id, item_id, "2026-12-01", 10, 8)
+
+    assert get_daily_records(merchant_id)[0]["food_item_id"] == item_id

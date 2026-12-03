@@ -4,12 +4,35 @@ import 'session.dart';
 
 abstract class AuthRepository {
   Future<Session> login(String email, String password);
+  Future<void> registerCustomer(String nama, String email, String password);
 }
 
 class ApiAuthRepository implements AuthRepository {
   ApiAuthRepository(this._apiClient);
 
   final ApiClient _apiClient;
+
+  /// Endpoint ini dibuat Peran 3; selama belum ada, server membalas 404.
+  @override
+  Future<void> registerCustomer(
+    String nama,
+    String email,
+    String password,
+  ) async {
+    try {
+      await _apiClient.post('/auth/register', {
+        'nama': nama.trim(),
+        'email': email.trim().toLowerCase(),
+        'password': password,
+        'role': 'customer',
+      });
+    } on ApiException catch (error) {
+      if (error.statusCode == 404) {
+        throw const ApiException('Pendaftaran belum tersedia di server.');
+      }
+      rethrow;
+    }
+  }
 
   @override
   Future<Session> login(String email, String password) async {
