@@ -69,12 +69,9 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
   }
 
   Future<void> _showMenuDialog({FoodMenu? menu}) async {
-    final messenger = ScaffoldMessenger.of(context);
     final isEditing = menu != null;
 
-    final namaController = TextEditingController(
-      text: menu?.nama ?? '',
-    );
+    final namaController = TextEditingController(text: menu?.nama ?? '');
     final hargaController = TextEditingController(
       text: menu == null ? '' : menu.harga.toString(),
     );
@@ -89,221 +86,196 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
     String? formError;
     bool isSaving = false;
 
-    try {
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          return StatefulBuilder(
-            builder: (context, setDialogState) {
-              final kategoriItems = <String>[
-                'Makanan',
-                'Minuman',
-                'Snack',
-              ];
+    // Dialog mengembalikan true hanya jika penyimpanan berhasil.
+    // Pemanggilan _loadMenus dilakukan setelah route dialog benar-benar selesai.
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return _ControllerOwner(
+          controllers: [namaController, hargaController, beratController],
+          child: StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            final kategoriItems = <String>[
+              'Makanan',
+              'Minuman',
+              'Snack',
+            ];
 
-              if (!kategoriItems.contains(kategori)) {
-                kategoriItems.add(kategori);
-              }
+            if (!kategoriItems.contains(kategori)) {
+              kategoriItems.add(kategori);
+            }
 
-              return AlertDialog(
-                title: Text(
-                  isEditing ? 'Edit Menu' : 'Tambah Menu',
-                ),
-                content: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        controller: namaController,
-                        decoration: const InputDecoration(
-                          labelText: 'Nama Menu',
-                          hintText: 'Contoh: Nasi Goreng',
-                        ),
+            return AlertDialog(
+              title: Text(isEditing ? 'Edit Menu' : 'Tambah Menu'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: namaController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Menu',
+                        hintText: 'Contoh: Nasi Goreng',
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: kategori,
+                      decoration: const InputDecoration(
+                        labelText: 'Kategori',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: kategoriItems.map((item) {
+                        return DropdownMenuItem<String>(
+                          value: item,
+                          child: Text(item),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => kategori = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: hargaController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Harga Normal (Rp)',
+                        hintText: 'Contoh: 15000',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: beratController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Berat per Porsi (gram)',
+                        hintText: 'Opsional, contoh: 250',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (formError != null) ...[
                       const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        initialValue: kategori,
-                        decoration: const InputDecoration(
-                          labelText: 'Kategori',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: kategoriItems.map((item) {
-                          return DropdownMenuItem<String>(
-                            value: item,
-                            child: Text(item),
-                          );
-                        }).toList(),
-                        onChanged: (value) {
-                          if (value != null) {
+                      Text(
+                        formError!,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Batal'),
+                ),
+                FilledButton(
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          final nama = namaController.text.trim();
+                          final hargaText = hargaController.text.trim();
+                          final beratText = beratController.text.trim();
+                          final harga = int.tryParse(hargaText);
+                          final berat = beratText.isEmpty
+                              ? null
+                              : int.tryParse(beratText);
+
+                          if (nama.isEmpty) {
                             setDialogState(() {
-                              kategori = value;
+                              formError = 'Nama menu wajib diisi.';
+                            });
+                            return;
+                          }
+
+                          if (harga == null || harga < 0) {
+                            setDialogState(() {
+                              formError =
+                                  'Harga harus berupa angka nol atau lebih.';
+                            });
+                            return;
+                          }
+
+                          if (beratText.isNotEmpty &&
+                              (berat == null || berat <= 0)) {
+                            setDialogState(() {
+                              formError =
+                                  'Berat harus berupa angka lebih dari 0.';
+                            });
+                            return;
+                          }
+
+                          setDialogState(() {
+                            isSaving = true;
+                            formError = null;
+                          });
+
+                          final body = <String, dynamic>{
+                            'nama_menu': nama,
+                            'kategori': kategori,
+                            'harga_normal': harga,
+                            'berat_gram': berat,
+                            'foto_url': menu?.fotoUrl,
+                          };
+
+                          try {
+                            if (isEditing) {
+                              await _apiClient.put(
+                                '/merchant/menu/${menu.id}',
+                                body,
+                              );
+                            } else {
+                              await _apiClient.post('/merchant/menu', body);
+                            }
+
+                            if (!dialogContext.mounted) return;
+                            Navigator.of(dialogContext).pop(true);
+                          } catch (error) {
+                            if (!dialogContext.mounted) return;
+                            setDialogState(() {
+                              isSaving = false;
+                              formError = error is ApiException
+                                  ? error.message
+                                  : 'Gagal menyimpan menu. Coba lagi.';
                             });
                           }
                         },
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: hargaController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Harga Normal (Rp)',
-                          hintText: 'Contoh: 15000',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: beratController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Berat per Porsi (gram)',
-                          hintText: 'Opsional, contoh: 250',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      if (formError != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          formError!,
-                          style: const TextStyle(
-                            color: Colors.red,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(isEditing ? 'Simpan Perubahan' : 'Simpan'),
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: isSaving
-                        ? null
-                        : () => Navigator.pop(dialogContext),
-                    child: const Text('Batal'),
-                  ),
-                  FilledButton(
-                    onPressed: isSaving
-                        ? null
-                        : () async {
-                            final navigator =
-                                Navigator.of(dialogContext);
+              ],
+            );
+          },
+          ),
+        );
+      },
+    );
 
-                            final nama = namaController.text.trim();
-                            final hargaText =
-                                hargaController.text.trim();
-                            final beratText =
-                                beratController.text.trim();
+    if (saved != true || !mounted) return;
 
-                            final harga = int.tryParse(hargaText);
-                            final berat = beratText.isEmpty
-                                ? null
-                                : int.tryParse(beratText);
+    await _loadMenus();
 
-                            if (nama.isEmpty) {
-                              setDialogState(() {
-                                formError = 'Nama menu wajib diisi.';
-                              });
-                              return;
-                            }
-
-                            if (harga == null || harga < 0) {
-                              setDialogState(() {
-                                formError =
-                                    'Harga harus berupa angka nol atau lebih.';
-                              });
-                              return;
-                            }
-
-                            if (beratText.isNotEmpty &&
-                                (berat == null || berat <= 0)) {
-                              setDialogState(() {
-                                formError =
-                                    'Berat harus berupa angka lebih dari 0.';
-                              });
-                              return;
-                            }
-
-                            setDialogState(() {
-                              isSaving = true;
-                              formError = null;
-                            });
-
-                            final body = <String, dynamic>{
-                              'nama_menu': nama,
-                              'kategori': kategori,
-                              'harga_normal': harga,
-                              'berat_gram': berat,
-                              'foto_url': menu?.fotoUrl,
-                            };
-
-                            try {
-                              if (isEditing) {
-                                await _apiClient.put(
-                                  '/merchant/menu/${menu.id}',
-                                  body,
-                                );
-                              } else {
-                                await _apiClient.post(
-                                  '/merchant/menu',
-                                  body,
-                                );
-                              }
-
-                              if (!mounted || !navigator.mounted) {
-                                return;
-                              }
-
-                              navigator.pop();
-
-                              await _loadMenus();
-
-                              if (!mounted) return;
-
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    isEditing
-                                        ? 'Menu berhasil diperbarui.'
-                                        : 'Menu berhasil ditambahkan.',
-                                  ),
-                                ),
-                              );
-                            } catch (error) {
-                              if (!navigator.mounted) return;
-
-                              setDialogState(() {
-                                isSaving = false;
-                                formError = error is ApiException
-                                    ? error.message
-                                    : 'Gagal menyimpan menu. Coba lagi.';
-                              });
-                            }
-                          },
-                    child: isSaving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : Text(
-                            isEditing
-                                ? 'Simpan Perubahan'
-                                : 'Simpan',
-                          ),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      );
-    } finally {
-      namaController.dispose();
-      hargaController.dispose();
-      beratController.dispose();
-    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isEditing
+              ? 'Menu berhasil diperbarui.'
+              : 'Menu berhasil ditambahkan.',
+        ),
+      ),
+    );
   }
 
   Future<void> _deactivateMenu(FoodMenu menu) async {
@@ -634,4 +606,29 @@ class FoodMenu {
       fotoUrl: json['foto_url'] as String?,
     );
   }
+}
+
+/// Membuang controller saat dialog benar-benar dilepas. Membuangnya begitu
+/// showDialog selesai membuat TextField error selama animasi tutup.
+class _ControllerOwner extends StatefulWidget {
+  const _ControllerOwner({required this.controllers, required this.child});
+
+  final List<TextEditingController> controllers;
+  final Widget child;
+
+  @override
+  State<_ControllerOwner> createState() => _ControllerOwnerState();
+}
+
+class _ControllerOwnerState extends State<_ControllerOwner> {
+  @override
+  void dispose() {
+    for (final controller in widget.controllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -40,6 +40,11 @@ class PublicHomeScreen extends StatelessWidget {
                 onPressed: () => context.go('/login'),
                 child: const Text('Masuk'),
               ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => context.go('/daftar'),
+                child: const Text('Daftar sebagai customer'),
+              ),
             ],
           ),
         ),
@@ -233,7 +238,11 @@ class _MerchantDashboardScreenState
         ),
         subtitle: Text(description),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => context.go(route),
+        onTap: () async {
+          await context.push(route);
+          // Menu atau catatan produksi mungkin berubah di halaman tadi.
+          if (mounted) await _loadDashboard();
+        },
       ),
     );
   }

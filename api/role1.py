@@ -69,6 +69,10 @@ def create_menu(data: MenuInput, user=Depends(get_current_merchant)):
 
 @router.put("/menu/{menu_id}")
 def edit_menu(menu_id: int, data: MenuInput, user=Depends(get_current_merchant)):
+    # berat_gram yang tidak dikirim membiarkan berat lama; null mengosongkannya.
+    berat = {}
+    if "berat_gram" in data.model_fields_set:
+        berat["berat_gram"] = data.berat_gram
     updated = handle_value_error(
         update_food_item,
         menu_id,
@@ -77,7 +81,7 @@ def edit_menu(menu_id: int, data: MenuInput, user=Depends(get_current_merchant))
         data.kategori,
         data.harga_normal,
         data.foto_url,
-        data.berat_gram,
+        **berat,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Menu tidak ditemukan.")
