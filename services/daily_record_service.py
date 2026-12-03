@@ -1,14 +1,18 @@
 
 """Operasi pencatatan produksi dan penjualan untuk Role 1."""
+import sqlite3
 from datetime import date
+
 from database.connection import get_connection
 
 
 def _validate_record(tanggal, jumlah_produksi, jumlah_terjual):
     try:
-        date.fromisoformat(tanggal)
+        format_benar = date.fromisoformat(tanggal).isoformat() == tanggal
     except (TypeError, ValueError):
-        raise ValueError("Tanggal harus menggunakan format YYYY-MM-DD.") from None
+        format_benar = False
+    if not format_benar:
+        raise ValueError("Tanggal harus menggunakan format YYYY-MM-DD.")
 
     for label, value in (
         ("Produksi", jumlah_produksi),
@@ -41,12 +45,17 @@ def add_daily_record(
                 "Menu tidak ditemukan, bukan milik merchant, atau sudah nonaktif."
             )
 
-        cursor = conn.execute(
-            """INSERT INTO daily_records
-               (food_item_id, tanggal, jumlah_produksi, jumlah_terjual)
-               VALUES (?, ?, ?, ?)""",
-            (food_item_id, tanggal, jumlah_produksi, jumlah_terjual),
-        )
+        try:
+            cursor = conn.execute(
+                """INSERT INTO daily_records
+                   (food_item_id, tanggal, jumlah_produksi, jumlah_terjual)
+                   VALUES (?, ?, ?, ?)""",
+                (food_item_id, tanggal, jumlah_produksi, jumlah_terjual),
+            )
+        except sqlite3.IntegrityError:
+            raise ValueError(
+                "Catatan menu ini untuk tanggal tersebut sudah ada."
+            ) from None
         conn.commit()
         return cursor.lastrowid
     finally:
