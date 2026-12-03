@@ -1,0 +1,454 @@
+
+import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../auth/auth_state.dart';
+import '../auth/session.dart';
+import '../core/api_client.dart';
+
+class SplashScreen extends StatelessWidget {
+  const SplashScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(child: CircularProgressIndicator()),
+    );
+  }
+}
+
+class PublicHomeScreen extends StatelessWidget {
+  const PublicHomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('FoodRescue')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Selamatkan makanan surplus di sekitarmu.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: () => context.go('/login'),
+                child: const Text('Masuk'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class RoleHomeScreen extends StatelessWidget {
+  const RoleHomeScreen({super.key, required this.role});
+
+  final UserRole role;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = context.watch<AuthState>().user;
+
+    if (role == UserRole.merchant) {
+      return MerchantDashboardScreen(
+        nama: user?.nama ?? '',
+      );
+    }
+
+    final title = switch (role) {
+      UserRole.customer => 'Beranda Customer',
+      UserRole.merchant => 'Beranda Merchant',
+      UserRole.driver => 'Beranda Driver',
+    };
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          IconButton(
+            tooltip: 'Keluar',
+            icon: const Icon(Icons.logout),
+            onPressed: () => context.read<AuthState>().logout(),
+          ),
+        ],
+      ),
+      body: Center(
+        child: Text('Halo, ${user?.nama ?? ''}'),
+      ),
+    );
+  }
+}
+
+class MerchantDashboardScreen extends StatefulWidget {
+  const MerchantDashboardScreen({
+    super.key,
+    required this.nama,
+  });
+
+  final String nama;
+
+  @override
+  State<MerchantDashboardScreen> createState() =>
+      _MerchantDashboardScreenState();
+}
+
+class _MerchantDashboardScreenState
+    extends State<MerchantDashboardScreen> {
+  bool _isLoading = true;
+  String? _errorMessage;
+
+  int _menuAktif = 0;
+  int _totalProduksi = 0;
+  int _totalTerjual = 0;
+  int _totalSurplus = 0;
+
+  List<Map<String, dynamic>> _activities = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboard();
+  }
+
+  Future<void> _loadDashboard() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final api = context.read<ApiClient>();
+      final response = await api.get('/merchant/dashboard');
+
+      if (response is! Map) {
+        throw const FormatException('Format respons dashboard tidak valid.');
+      }
+
+      final summary = response['summary'];
+      final chart = response['chart'];
+
+      if (summary is! Map || chart is! List) {
+        throw const FormatException('Data dashboard tidak lengkap.');
+      }
+
+      final activities = <Map<String, dynamic>>[];
+
+      for (final item in chart) {
+        if (item is Map) {
+          activities.add(Map<String, dynamic>.from(item));
+        }
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _menuAktif = _toInt(summary['menu_aktif']);
+        _totalProduksi = _toInt(summary['total_produksi']);
+        _totalTerjual = _toInt(summary['total_terjual']);
+        _totalSurplus = _toInt(summary['total_surplus']);
+        _activities = activities;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _errorMessage = error.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  int _toInt(dynamic value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString()) ?? 0;
+  }
+
+  Widget _buildSummaryCard(
+    BuildContext context,
+    String title,
+    int value,
+    String unit,
+    IconData icon,
+  ) {
+    return SizedBox(
+      width: 155,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                icon,
+                size: 26,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                value.toString(),
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(title),
+              Text(
+                unit,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavigationCard(
+    BuildContext context, {
+    required String title,
+    required String description,
+    required IconData icon,
+    required String route,
+  }) {
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          child: Icon(icon),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(description),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => context.go(route),
+      ),
+    );
+  }
+
+  Widget _buildActivity(
+    BuildContext context,
+    Map<String, dynamic> activity,
+  ) {
+    final date = activity['tanggal']?.toString() ?? '-';
+    final production = _toInt(activity['produksi']);
+    final sold = _toInt(activity['terjual']);
+
+    final percentage =
+        production == 0 ? 0.0 : (sold / production).clamp(0.0, 1.0);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(date),
+              Text(
+                '$sold dari $production porsi terjual',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: percentage,
+              minHeight: 10,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDashboardContent(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          'Selamat datang, ${widget.nama}!',
+          style: const TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Pantau menu dan aktivitas surplus tokomu.',
+        ),
+        const SizedBox(height: 24),
+        const Text(
+          'Ringkasan Toko',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildSummaryCard(
+              context,
+              'Menu Aktif',
+              _menuAktif,
+              'menu',
+              Icons.restaurant_menu,
+            ),
+            _buildSummaryCard(
+              context,
+              'Produksi',
+              _totalProduksi,
+              'porsi',
+              Icons.restaurant,
+            ),
+            _buildSummaryCard(
+              context,
+              'Terjual',
+              _totalTerjual,
+              'porsi',
+              Icons.shopping_bag,
+            ),
+            _buildSummaryCard(
+              context,
+              'Surplus',
+              _totalSurplus,
+              'porsi',
+              Icons.inventory_2,
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        const Text(
+          'Kelola Toko',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _buildNavigationCard(
+          context,
+          title: 'Kelola Menu',
+          description: 'Tambah dan lihat menu makanan atau minuman.',
+          icon: Icons.restaurant_menu,
+          route: '/merchant/menu',
+        ),
+        _buildNavigationCard(
+          context,
+          title: 'Pencatatan Produksi',
+          description: 'Catat jumlah produksi dan penjualan harian.',
+          icon: Icons.edit_note,
+          route: '/merchant/produksi',
+        ),
+        _buildNavigationCard(
+          context,
+          title: 'Analisis Surplus',
+          description: 'Lihat pola surplus dan rekomendasi produksi.',
+          icon: Icons.analytics_outlined,
+          route: '/merchant/surplus',
+        ),
+        const SizedBox(height: 24),
+        const Text(
+          'Aktivitas Produksi',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: _activities.isEmpty
+                ? const Text('Belum ada data aktivitas produksi.')
+                : Column(
+                    children: _activities
+                        .map((activity) => _buildActivity(context, activity))
+                        .toList(),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Dashboard Merchant'),
+        actions: [
+          IconButton(
+            tooltip: 'Muat ulang',
+            icon: const Icon(Icons.refresh),
+            onPressed: _isLoading ? null : _loadDashboard,
+          ),
+          IconButton(
+            tooltip: 'Keluar',
+            icon: const Icon(Icons.logout),
+            onPressed: () {
+              context.read<AuthState>().logout();
+            },
+          ),
+        ],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _errorMessage != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.error_outline,
+                          size: 48,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Gagal memuat dashboard.',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _errorMessage!,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: _loadDashboard,
+                          child: const Text('Coba Lagi'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadDashboard,
+                  child: _buildDashboardContent(context),
+                ),
+    );
+  }
+}
