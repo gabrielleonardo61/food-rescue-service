@@ -69,12 +69,9 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
   }
 
   Future<void> _showMenuDialog({FoodMenu? menu}) async {
-    final messenger = ScaffoldMessenger.of(context);
     final isEditing = menu != null;
 
-    final namaController = TextEditingController(
-      text: menu?.nama ?? '',
-    );
+    final namaController = TextEditingController(text: menu?.nama ?? '');
     final hargaController = TextEditingController(
       text: menu == null ? '' : menu.harga.toString(),
     );
@@ -90,12 +87,14 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
     bool isSaving = false;
 
     try {
-      await showDialog<void>(
+      // Dialog mengembalikan true hanya jika penyimpanan berhasil.
+      // Pemanggilan _loadMenus dilakukan setelah route dialog benar-benar selesai.
+      final saved = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
           return StatefulBuilder(
-            builder: (context, setDialogState) {
+            builder: (dialogContext, setDialogState) {
               final kategoriItems = <String>[
                 'Makanan',
                 'Minuman',
@@ -107,9 +106,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
               }
 
               return AlertDialog(
-                title: Text(
-                  isEditing ? 'Edit Menu' : 'Tambah Menu',
-                ),
+                title: Text(isEditing ? 'Edit Menu' : 'Tambah Menu'),
                 content: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -136,9 +133,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                         }).toList(),
                         onChanged: (value) {
                           if (value != null) {
-                            setDialogState(() {
-                              kategori = value;
-                            });
+                            setDialogState(() => kategori = value);
                           }
                         },
                       ),
@@ -166,9 +161,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                         const SizedBox(height: 12),
                         Text(
                           formError!,
-                          style: const TextStyle(
-                            color: Colors.red,
-                          ),
+                          style: const TextStyle(color: Colors.red),
                         ),
                       ],
                     ],
@@ -178,22 +171,16 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                   TextButton(
                     onPressed: isSaving
                         ? null
-                        : () => Navigator.pop(dialogContext),
+                        : () => Navigator.of(dialogContext).pop(false),
                     child: const Text('Batal'),
                   ),
                   FilledButton(
                     onPressed: isSaving
                         ? null
                         : () async {
-                            final navigator =
-                                Navigator.of(dialogContext);
-
                             final nama = namaController.text.trim();
-                            final hargaText =
-                                hargaController.text.trim();
-                            final beratText =
-                                beratController.text.trim();
-
+                            final hargaText = hargaController.text.trim();
+                            final beratText = beratController.text.trim();
                             final harga = int.tryParse(hargaText);
                             final berat = beratText.isEmpty
                                 ? null
@@ -243,34 +230,13 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                                   body,
                                 );
                               } else {
-                                await _apiClient.post(
-                                  '/merchant/menu',
-                                  body,
-                                );
+                                await _apiClient.post('/merchant/menu', body);
                               }
 
-                              if (!mounted || !navigator.mounted) {
-                                return;
-                              }
-
-                              navigator.pop();
-
-                              await _loadMenus();
-
-                              if (!mounted) return;
-
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    isEditing
-                                        ? 'Menu berhasil diperbarui.'
-                                        : 'Menu berhasil ditambahkan.',
-                                  ),
-                                ),
-                              );
+                              if (!dialogContext.mounted) return;
+                              Navigator.of(dialogContext).pop(true);
                             } catch (error) {
-                              if (!navigator.mounted) return;
-
+                              if (!dialogContext.mounted) return;
                               setDialogState(() {
                                 isSaving = false;
                                 formError = error is ApiException
@@ -283,21 +249,30 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : Text(
-                            isEditing
-                                ? 'Simpan Perubahan'
-                                : 'Simpan',
-                          ),
+                        : Text(isEditing ? 'Simpan Perubahan' : 'Simpan'),
                   ),
                 ],
               );
             },
           );
         },
+      );
+
+      if (saved != true || !mounted) return;
+
+      await _loadMenus();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isEditing
+                ? 'Menu berhasil diperbarui.'
+                : 'Menu berhasil ditambahkan.',
+          ),
+        ),
       );
     } finally {
       namaController.dispose();
