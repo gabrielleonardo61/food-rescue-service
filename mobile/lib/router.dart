@@ -3,10 +3,13 @@ import 'package:go_router/go_router.dart';
 
 import 'auth/auth_state.dart';
 import 'auth/session.dart';
+import 'screens/customer/customer_home_screen.dart';
 import 'screens/home_screens.dart';
 import 'screens/login_screen.dart';
 import 'screens/merchant/merchant_menu_screen.dart';
 import 'screens/merchant/merchant_production_screen.dart';
+import 'screens/merchant/merchant_surplus_screen.dart';
+import 'screens/register_screen.dart';
 
 /// Aturan akses halaman. Mengembalikan tujuan pengalihan, atau null.
 String? redirectFor(AuthStatus status, UserRole? role, String location) {
@@ -15,7 +18,8 @@ String? redirectFor(AuthStatus status, UserRole? role, String location) {
   }
 
   if (status == AuthStatus.loggedOut || role == null) {
-    return location == '/' || location == '/login' ? null : '/';
+    const publik = {'/', '/login', '/daftar'};
+    return publik.contains(location) ? null : '/';
   }
 
   final home = '/${role.name}';
@@ -36,6 +40,10 @@ GoRouter createRouter(AuthState auth) => GoRouter(
             GoRoute(
               path: 'login',
               builder: (context, state) => const LoginScreen(),
+            ),
+            GoRoute(
+              path: 'daftar',
+              builder: (context, state) => const RegisterScreen(),
             ),
           ],
         ),
@@ -59,14 +67,17 @@ GoRouter createRouter(AuthState auth) => GoRouter(
               builder: (context, state) =>
                   const MerchantProductionScreen(),
             ),
+            GoRoute(
+              path: 'surplus',
+              builder: (context, state) => const MerchantSurplusScreen(),
+            ),
           ],
         ),
 
         // Halaman role lainnya.
         GoRoute(
           path: '/customer',
-          builder: (context, state) =>
-              const RoleHomeScreen(role: UserRole.customer),
+          builder: (context, state) => const CustomerHomeScreen(),
         ),
         GoRoute(
           path: '/driver',

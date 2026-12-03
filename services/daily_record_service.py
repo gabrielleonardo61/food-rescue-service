@@ -69,7 +69,7 @@ def get_daily_records(merchant_id, limit=100):
     conn = get_connection()
     try:
         return conn.execute(
-            """SELECT dr.id, dr.tanggal, fi.nama_menu, dr.jumlah_produksi,
+            """SELECT dr.id, dr.food_item_id, dr.tanggal, fi.nama_menu, dr.jumlah_produksi,
                       dr.jumlah_terjual,
                       MAX(dr.jumlah_produksi - dr.jumlah_terjual, 0) AS surplus
                FROM daily_records dr
