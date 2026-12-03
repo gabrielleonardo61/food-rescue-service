@@ -45,6 +45,16 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Daftar akun customer, lalu langsung masuk.
+  Future<void> registerCustomer(
+    String nama,
+    String email,
+    String password,
+  ) async {
+    await repository.registerCustomer(nama, email, password);
+    await login(email, password);
+  }
+
   Future<void> logout() async {
     await storage.clear();
     _session = null;
