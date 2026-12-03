@@ -6,7 +6,6 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from database.connection import get_connection
 from services.food_item_service import (
     add_food_item,
     get_food_items,
@@ -18,6 +17,7 @@ from services.daily_record_service import (
     get_daily_records,
     get_dashboard_summary,
 )
+from ui_auth import require_login
 
 
 # ==================================================
@@ -112,40 +112,12 @@ st.markdown("""
 
 
 # ==================================================
-# DATA MERCHANT
-# ==================================================
-
-def get_merchants():
-    conn = get_connection()
-    try:
-        return conn.execute(
-            """
-            SELECT id, nama
-            FROM users
-            WHERE role = 'merchant'
-            ORDER BY nama
-            """
-        ).fetchall()
-    finally:
-        conn.close()
-
-
-# ==================================================
 # SIDEBAR
 # ==================================================
 
 with st.sidebar:
     st.markdown("## 🍃 FoodRescue")
     st.caption("Merchant Management System")
-    st.divider()
-
-    st.markdown("### Navigasi")
-    st.markdown("📊 Dashboard")
-    st.markdown("📝 Catat Produksi")
-
-    st.divider()
-    st.caption("ROLE 1 • RIZAL")
-    st.caption("Development Mode")
 
 
 # ==================================================
@@ -167,29 +139,14 @@ st.markdown(
 
 
 # ==================================================
-# MERCHANT SELECTION
+# LOGIN MERCHANT
 # ==================================================
 
-merchants = get_merchants()
-
-if not merchants:
-    st.warning(
-        "Belum ada merchant di database. "
-        "Buat merchant demo melalui langkah pengujian Dashboard terlebih dahulu."
-    )
+user = require_login()
+if user.role != "merchant":
+    st.warning("Halaman ini khusus merchant.")
     st.stop()
-
-merchant_options = {
-    merchant["nama"]: merchant["id"]
-    for merchant in merchants
-}
-
-selected_merchant = st.selectbox(
-    "Merchant aktif (sementara selama login belum tersedia)",
-    options=list(merchant_options.keys()),
-)
-
-merchant_id = merchant_options[selected_merchant]
+merchant_id = user.id
 
 
 # ==================================================

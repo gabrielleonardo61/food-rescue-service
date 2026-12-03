@@ -9,6 +9,7 @@ import 'package:foodrescue/auth/auth_state.dart';
 import 'package:foodrescue/auth/session.dart';
 import 'package:foodrescue/auth/session_storage.dart';
 import 'package:foodrescue/core/api_client.dart';
+import 'package:foodrescue/customer/beranda.dart';
 import 'package:foodrescue/router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -64,6 +65,16 @@ void main() {
     expect(redirectFor(status, UserRole.driver, '/driver/tugas'), isNull);
     expect(redirectFor(AuthStatus.loggedOut, null, '/driver'), '/');
     expect(redirectFor(AuthStatus.loading, null, '/'), '/memuat');
+  });
+
+  test('halaman daftar bisa dibuka tanpa login', () {
+    expect(redirectFor(AuthStatus.loggedOut, null, '/daftar'), isNull);
+  });
+
+  test('data contoh beranda terbaca', () {
+    final beranda = berandaContoh();
+    expect(beranda.diskonTerbesar.first.diskonPersen, 60);
+    expect(beranda.untukmu, hasLength(1));
   });
 
   test('sesi tersimpan dipulihkan lalu hilang setelah logout', () async {
