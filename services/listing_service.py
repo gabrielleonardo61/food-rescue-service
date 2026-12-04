@@ -3,6 +3,7 @@
 import sqlite3
 from datetime import datetime
 
+from services import pendaftaran_service
 from services.db_utils import expire_outdated, now_text, transaction
 
 SELECT = """
@@ -39,7 +40,7 @@ def create_listing(
             raise ValueError(
                 "Menu tidak ditemukan, bukan milik merchant, atau sudah nonaktif."
             )
-        if item["harga_normal"] is not None and harga_khusus > item["harga_normal"]:
+        if harga_khusus > item["harga_normal"]:
             raise ValueError("Harga khusus tidak boleh melebihi harga normal.")
 
         cursor = conn.execute(
@@ -61,9 +62,10 @@ def get_available_listings() -> list[sqlite3.Row]:
     expire_outdated()
     with transaction() as conn:
         return conn.execute(
-            SELECT + """ WHERE l.status = 'aktif' AND l.stok > 0 AND fi.aktif = 1
-                           AND l.batas_waktu_pengambilan > ?
-                         ORDER BY l.batas_waktu_pengambilan""",
+            SELECT + f""" WHERE l.status = 'aktif' AND l.stok > 0 AND fi.aktif = 1
+                    AND l.batas_waktu_pengambilan > ?
+                    AND {pendaftaran_service.status_terakhir_sql("u.id")} = 'diterima'
+                  ORDER BY l.batas_waktu_pengambilan""",
             (now_text(),),
         ).fetchall()
 

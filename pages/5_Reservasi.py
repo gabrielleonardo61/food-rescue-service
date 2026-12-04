@@ -14,6 +14,10 @@ STATUS = {
     "selesai": "Selesai",
     "dibatalkan": "Dibatalkan",
     "kedaluwarsa": "Kedaluwarsa",
+    "menunggu_customer": "Menunggu pilihan Anda",
+    "ditugaskan": "Driver menuju toko",
+    "diantar": "Sedang diantar",
+    "gagal_terkirim": "Gagal terkirim",
 }
 
 
@@ -91,7 +95,7 @@ for order in orders:
         st.text(f"#{order['id']} · {order['jumlah']} x {order['nama_menu']}")
         st.write(
             f"Total Rp{order['jumlah'] * order['harga_khusus']:,} · "
-            f"{STATUS[order['status']]}"
+            f"{STATUS.get(order['status'], order['status'])}"
         )
         st.caption(f"Ambil sebelum {deadline:%d-%m-%Y %H:%M}")
 
