@@ -4,11 +4,20 @@ import 'package:go_router/go_router.dart';
 import 'auth/auth_state.dart';
 import 'auth/session.dart';
 import 'screens/customer/customer_home_screen.dart';
+import 'screens/customer/driver_batal_screen.dart';
+import 'screens/customer/pesan_screen.dart';
+import 'screens/customer/pesanan_screen.dart';
+import 'screens/driver/driver_home_screen.dart';
+import 'screens/driver/driver_stats_screen.dart';
 import 'screens/home_screens.dart';
 import 'screens/login_screen.dart';
+import 'screens/merchant/merchant_listing_screen.dart';
+import 'screens/merchant/merchant_location_screen.dart';
 import 'screens/merchant/merchant_menu_screen.dart';
+import 'screens/merchant/merchant_orders_screen.dart';
 import 'screens/merchant/merchant_production_screen.dart';
 import 'screens/merchant/merchant_surplus_screen.dart';
+import 'screens/pendaftaran_screen.dart';
 import 'screens/register_screen.dart';
 
 /// Aturan akses halaman. Mengembalikan tujuan pengalihan, atau null.
@@ -18,7 +27,7 @@ String? redirectFor(AuthStatus status, UserRole? role, String location) {
   }
 
   if (status == AuthStatus.loggedOut || role == null) {
-    const publik = {'/', '/login', '/daftar'};
+    const publik = {'/', '/login', '/daftar', '/mitra'};
     return publik.contains(location) ? null : '/';
   }
 
@@ -44,6 +53,10 @@ GoRouter createRouter(AuthState auth) => GoRouter(
             GoRoute(
               path: 'daftar',
               builder: (context, state) => const RegisterScreen(),
+            ),
+            GoRoute(
+              path: 'mitra',
+              builder: (context, state) => const PilihMitraScreen(),
             ),
           ],
         ),
@@ -71,6 +84,23 @@ GoRouter createRouter(AuthState auth) => GoRouter(
               path: 'surplus',
               builder: (context, state) => const MerchantSurplusScreen(),
             ),
+            GoRoute(
+              path: 'listing',
+              builder: (context, state) => const MerchantListingScreen(),
+            ),
+            GoRoute(
+              path: 'pesanan',
+              builder: (context, state) => const MerchantOrdersScreen(),
+            ),
+            GoRoute(
+              path: 'lokasi',
+              builder: (context, state) => const MerchantLocationScreen(),
+            ),
+            GoRoute(
+              path: 'pendaftaran',
+              builder: (context, state) =>
+                  const StatusPendaftaranScreen(role: 'merchant'),
+            ),
           ],
         ),
 
@@ -78,11 +108,39 @@ GoRouter createRouter(AuthState auth) => GoRouter(
         GoRoute(
           path: '/customer',
           builder: (context, state) => const CustomerHomeScreen(),
+          routes: [
+            GoRoute(
+              path: 'pesan/:id',
+              builder: (context, state) => PesanScreen(
+                listingId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+              ),
+            ),
+            GoRoute(
+              path: 'pesanan',
+              builder: (context, state) => const PesananScreen(),
+            ),
+            GoRoute(
+              path: 'pesanan/:id/driver-batal',
+              builder: (context, state) => DriverBatalScreen(
+                pesananId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+              ),
+            ),
+          ],
         ),
         GoRoute(
           path: '/driver',
-          builder: (context, state) =>
-              const RoleHomeScreen(role: UserRole.driver),
+          builder: (context, state) => const DriverHomeScreen(),
+          routes: [
+            GoRoute(
+              path: 'statistik',
+              builder: (context, state) => const DriverStatsScreen(),
+            ),
+            GoRoute(
+              path: 'pendaftaran',
+              builder: (context, state) =>
+                  const StatusPendaftaranScreen(role: 'driver'),
+            ),
+          ],
         ),
       ],
     );

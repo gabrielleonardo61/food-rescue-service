@@ -7,6 +7,7 @@ import 'auth/auth_state.dart';
 import 'auth/session_storage.dart';
 import 'core/api_client.dart';
 import 'core/config.dart';
+import 'core/notifikasi.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,7 +27,7 @@ void main() {
     storage: storage,
   );
 
-  auth.restore();
+  auth.restore().then((_) => mulaiNotifikasi(apiClient, auth));
   runApp(
     FoodRescueApp(
       auth: auth,
