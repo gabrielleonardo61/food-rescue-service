@@ -17,7 +17,7 @@ from services.daily_record_service import (
     get_daily_chart_data,
 )
 
-from api.routes import get_current_merchant
+from api.auth import get_current_merchant
 
 router = APIRouter(prefix="/merchant", tags=["Merchant - Peran 1"])
 
