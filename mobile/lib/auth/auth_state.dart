@@ -55,7 +55,12 @@ class AuthState extends ChangeNotifier {
     await login(email, password);
   }
 
+  /// Dijalankan saat token login masih ada, misalnya menghapus token notifikasi.
+  Future<void> Function()? sebelumLogout;
+
   Future<void> logout() async {
+    final hook = sebelumLogout;
+    if (hook != null) await hook();
     await storage.clear();
     _session = null;
     _status = AuthStatus.loggedOut;
