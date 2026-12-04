@@ -7,7 +7,7 @@ import bcrypt
 from models.user import User
 from services.db_utils import transaction
 
-ROLES = ("merchant", "customer")
+ROLES = ("merchant", "customer", "driver")
 
 
 def hash_password(password: str) -> str:
