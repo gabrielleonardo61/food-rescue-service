@@ -3,18 +3,24 @@ class ListingBeranda {
   const ListingBeranda({
     required this.listingId,
     required this.namaMenu,
+    required this.kategori,
+    required this.merchantId,
     required this.namaMerchant,
     required this.hargaNormal,
     required this.hargaKhusus,
     required this.diskonPersen,
     required this.stok,
     required this.batasPengambilan,
+    this.fotoUrl,
     this.jarakMeter,
   });
 
   factory ListingBeranda.fromJson(Map<String, dynamic> json) => ListingBeranda(
     listingId: json['listing_id'] as int,
     namaMenu: json['nama_menu'] as String,
+    kategori: json['kategori'] as String?,
+    fotoUrl: json['foto_url'] as String?,
+    merchantId: json['merchant_id'] as int,
     namaMerchant: json['nama_merchant'] as String,
     hargaNormal: json['harga_normal'] as int,
     hargaKhusus: json['harga_khusus'] as int,
@@ -26,6 +32,9 @@ class ListingBeranda {
 
   final int listingId;
   final String namaMenu;
+  final String? kategori;
+  final String? fotoUrl;
+  final int merchantId;
   final String namaMerchant;
   final int hargaNormal;
   final int hargaKhusus;
@@ -77,6 +86,9 @@ Beranda berandaContoh() {
   ) => {
     'listing_id': id,
     'nama_menu': menu,
+    'kategori': 'Makanan',
+    'foto_url': null,
+    'merchant_id': 1,
     'nama_merchant': 'Warung Contoh',
     'harga_normal': normal,
     'harga_khusus': khusus,

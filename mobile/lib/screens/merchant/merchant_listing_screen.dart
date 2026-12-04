@@ -1,0 +1,162 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/api_client.dart';
+import '../../core/format.dart';
+import '../../merchant/toko.dart';
+
+class MerchantListingScreen extends StatefulWidget {
+  const MerchantListingScreen({super.key});
+
+  @override
+  State<MerchantListingScreen> createState() => _MerchantListingScreenState();
+}
+
+class _MerchantListingScreenState extends State<MerchantListingScreen> {
+  final _harga = TextEditingController();
+  final _stok = TextEditingController();
+  List<Map<String, dynamic>> _menus = [];
+  int? _menuId;
+  int _jam = 3;
+  bool _memuat = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _muat();
+  }
+
+  @override
+  void dispose() {
+    _harga.dispose();
+    _stok.dispose();
+    super.dispose();
+  }
+
+  Future<void> _muat() async {
+    setState(() {
+      _memuat = true;
+      _error = null;
+    });
+    try {
+      final data = await context.read<ApiClient>().get('/merchant/menu');
+      if (data is! List) {
+        throw const ApiException('Format data menu tidak sesuai.');
+      }
+      final menus = data
+          .map((m) => Map<String, dynamic>.from(m as Map))
+          .where((m) => m['aktif'] == 1 || m['aktif'] == true)
+          .toList();
+      if (mounted) setState(() => _menus = menus);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _memuat = false);
+    }
+  }
+
+  void _pesan(String teks) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(teks)));
+
+  void _simpan() {
+    final cocok = _menus.where((m) => m['id'] == _menuId);
+    final harga = int.tryParse(_harga.text.trim());
+    final stok = int.tryParse(_stok.text.trim());
+    if (cocok.isEmpty) return _pesan('Pilih menu terlebih dahulu.');
+    final menu = cocok.first;
+    if (harga == null || harga < 0) return _pesan('Harga khusus tidak valid.');
+    if (harga > (menu['harga_normal'] as int)) {
+      return _pesan('Harga khusus tidak boleh melebihi harga normal.');
+    }
+    if (stok == null || stok < 1) return _pesan('Stok minimal 1.');
+
+    context.read<TokoContoh>().tambahListing(
+      ListingToko(
+        namaMenu: menu['nama_menu'] as String,
+        hargaKhusus: harga,
+        stok: stok,
+        batas: DateTime.now().add(Duration(hours: _jam)),
+      ),
+    );
+    _harga.clear();
+    _stok.clear();
+    _pesan('Listing contoh dibuat.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listing = context.watch<TokoContoh>().listing;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Listing Surplus')),
+      body: _memuat
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Text('Listing masih data contoh. Menu diambil dari server.'),
+                if (_error != null) ...[
+                  Text(_error!),
+                  TextButton(onPressed: _muat, child: const Text('Coba Lagi')),
+                ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  initialValue: _menuId,
+                  decoration: const InputDecoration(labelText: 'Menu'),
+                  items: [
+                    for (final m in _menus)
+                      DropdownMenuItem<int>(
+                        value: m['id'] as int,
+                        child: Text(
+                          '${m['nama_menu']} (${rupiah(m['harga_normal'] as int)})',
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _menuId = v),
+                ),
+                TextField(
+                  controller: _harga,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Harga khusus'),
+                ),
+                TextField(
+                  controller: _stok,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Stok',
+                    helperText: 'Saran stok dari rekomendasi menunggu server.',
+                  ),
+                ),
+                DropdownButtonFormField<int>(
+                  initialValue: _jam,
+                  decoration: const InputDecoration(labelText: 'Batas ambil'),
+                  items: [
+                    for (final j in [1, 2, 3, 5, 8])
+                      DropdownMenuItem<int>(value: j, child: Text('$j jam lagi')),
+                  ],
+                  onChanged: (v) => setState(() => _jam = v ?? _jam),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _simpan,
+                  child: const Text('Buat Listing'),
+                ),
+                const SizedBox(height: 16),
+                for (final l in listing)
+                  Card(
+                    child: ListTile(
+                      title: Text(l.namaMenu),
+                      subtitle: Text(
+                        'Stok ${l.stok}, sampai ${l.batas.hour}.'
+                        '${l.batas.minute.toString().padLeft(2, '0')}',
+                      ),
+                      trailing: Text(rupiah(l.hargaKhusus)),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
