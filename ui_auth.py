@@ -5,7 +5,7 @@ import streamlit as st
 from models.user import User
 from services import auth_service
 
-LABELS = {"merchant": "Merchant", "customer": "Customer"}
+LABELS = {"merchant": "Merchant", "customer": "Customer", "driver": "Driver"}
 
 
 def require_login() -> User:

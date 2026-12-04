@@ -25,12 +25,17 @@ def now_text() -> str:
 
 
 def expire_outdated() -> None:
-    """Tandai listing dan order yang sudah melewati batas pengambilan."""
+    """Tandai listing dan order yang sudah melewati batas pengambilan.
+
+    Order ditugaskan dan menunggu_customer ikut kedaluwarsa tanpa sanksi.
+    Order diantar tidak pernah kedaluwarsa: makanan sudah di tangan driver.
+    """
     now = now_text()
     with transaction() as conn:
         conn.execute(
             """UPDATE orders SET status = 'kedaluwarsa'
-               WHERE status IN ('pending', 'dikonfirmasi')
+               WHERE status IN ('pending', 'dikonfirmasi', 'menunggu_customer',
+                                'ditugaskan')
                  AND listing_id IN (SELECT id FROM listings
                                     WHERE batas_waktu_pengambilan <= ?)""",
             (now,),

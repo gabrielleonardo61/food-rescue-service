@@ -23,3 +23,6 @@ __pycache__/
 Thumbs.db
 # Output graphify (knowledge graph lokal)
 graphify-out/
+
+# Kunci rahasia Firebase dan konfigurasi lokal
+*firebase-adminsdk*.json
