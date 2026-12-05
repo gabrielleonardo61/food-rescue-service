@@ -31,6 +31,10 @@ class PublicHomeScreen extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (context.watch<AuthState>().pesanSesi case final pesan?) ...[
+                Text(pesan, textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+              ],
               const Text(
                 'Selamatkan makanan surplus di sekitarmu.',
                 textAlign: TextAlign.center,

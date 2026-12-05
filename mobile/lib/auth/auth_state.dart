@@ -37,9 +37,16 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Pesan untuk halaman awal setelah sesi berakhir sendiri.
+  String? pesanSesi;
+
   Future<void> login(String email, String password) async {
-    final session = await repository.login(email, password);
+    await pakaiSesi(await repository.login(email, password));
+  }
+
+  Future<void> pakaiSesi(Session session) async {
     await storage.write(session);
+    pesanSesi = null;
     _session = session;
     _status = AuthStatus.loggedIn;
     notifyListeners();
@@ -53,6 +60,26 @@ class AuthState extends ChangeNotifier {
   ) async {
     await repository.registerCustomer(nama, email, password);
     await login(email, password);
+  }
+
+  /// Menyimpan status akun terbaru setelah pendaftaran dikirim.
+  Future<void> aturStatusAkun(String status) async {
+    final lama = _session;
+    if (lama == null) return;
+    final baru = Session(token: lama.token, user: lama.user.denganStatus(status));
+    await storage.write(baru);
+    _session = baru;
+    notifyListeners();
+  }
+
+  /// Server menolak [tokenDitolak]: keluar tanpa memanggil server lagi.
+  Future<void> sesiHabis(String tokenDitolak) async {
+    if (_session?.token != tokenDitolak) return;
+    _session = null;
+    _status = AuthStatus.loggedOut;
+    pesanSesi = 'Sesi berakhir, silakan masuk lagi.';
+    await storage.clear();
+    notifyListeners();
   }
 
   /// Dijalankan saat token login masih ada, misalnya menghapus token notifikasi.
