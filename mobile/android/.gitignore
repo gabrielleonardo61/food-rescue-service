@@ -12,3 +12,6 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Hapus baris ini jika tim sepakat file Firebase boleh di-commit.
+/app/google-services.json
