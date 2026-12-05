@@ -2,9 +2,11 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../../customer/beranda.dart';
+import '../../core/api_client.dart';
+import '../../core/format.dart';
 import '../../core/lokasi.dart';
-import '../../customer/pesanan.dart';
+import '../../customer/beranda.dart';
+import '../../widgets/muat_data.dart';
 import '../../widgets/peta.dart';
 
 class PesanScreen extends StatefulWidget {
@@ -19,107 +21,104 @@ class PesanScreen extends StatefulWidget {
 class _PesanScreenState extends State<PesanScreen> {
   int _jumlah = 1;
   String _metode = 'ambil';
-  // Koordinat ini juga yang dikirim saat memesan, sama dengan saat cek ongkir.
   Titik? _lokasi;
+
+  Future<void> _pesan(int jumlah) async {
+    final api = context.read<ApiClient>();
+    final berhasil = await jalankanAksi(
+      context,
+      () => api.post('/pesanan', {
+        'listing_id': widget.listingId,
+        'jumlah': jumlah,
+        'metode': 'ambil',
+      }),
+      sukses: 'Pesanan dibuat.',
+    );
+    if (berhasil && mounted) context.pushReplacement('/customer/pesanan');
+  }
 
   @override
   Widget build(BuildContext context) {
-    final cocok = berandaContoh().segeraBerakhir.where(
-      (item) => item.listingId == widget.listingId,
-    );
-    if (cocok.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Pesan')),
-        body: const Center(child: Text('Makanan tidak ditemukan.')),
-      );
-    }
-    final item = cocok.first;
-    final antar = _metode == 'antar';
-    final ongkir = antar && _lokasi != null
-        ? context.read<PesananContoh>().ongkirContoh()
-        : null;
-    final total = item.hargaKhusus * _jumlah + (ongkir ?? 0);
-    final siap = !antar || ongkir != null;
+    final api = context.read<ApiClient>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Pesan')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: MuatData<List<ListingBeranda>>(
+        ambil: () => ambilListing(api),
+        isi: (context, semua, _) {
+          final cocok = semua.where((l) => l.listingId == widget.listingId);
+          if (cocok.isEmpty) {
+            return const [Text('Makanan ini sudah tidak tersedia.')];
+          }
+          return _form(cocok.first);
+        },
+      ),
+    );
+  }
+
+  List<Widget> _form(ListingBeranda item) {
+    final antar = _metode == 'antar';
+    final jumlah = _jumlah > item.stok ? item.stok : _jumlah;
+
+    return [
+      Text(
+        item.namaMenu,
+        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+      ),
+      Text('${item.namaMerchant} - ${rupiah(item.hargaKhusus)} per porsi'),
+      const SizedBox(height: 16),
+      Row(
         children: [
-          Text(
-            item.namaMenu,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-          ),
-          Text('${item.namaMerchant} - Rp${item.hargaKhusus} per porsi'),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              const Expanded(child: Text('Jumlah')),
-              IconButton(
-                onPressed: _jumlah > 1 ? () => setState(() => _jumlah--) : null,
-                icon: const Icon(Icons.remove),
-              ),
-              Text('$_jumlah'),
-              IconButton(
-                onPressed: _jumlah < item.stok
-                    ? () => setState(() => _jumlah++)
-                    : null,
-                icon: const Icon(Icons.add),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'ambil', label: Text('Ambil sendiri')),
-              ButtonSegment(value: 'antar', label: Text('Diantar')),
-            ],
-            selected: {_metode},
-            onSelectionChanged: (pilihan) =>
-                setState(() => _metode = pilihan.first),
-          ),
-          if (antar) ...[
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final titik = await pilihLokasi(context);
-                if (titik != null && mounted) setState(() => _lokasi = titik);
-              },
-              icon: const Icon(Icons.place),
-              label: Text(_lokasi?.nama ?? 'Pilih lokasi antar'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              ongkir == null
-                  ? 'Pilih lokasi untuk melihat ongkir.'
-                  : 'Ongkir (contoh): Rp$ongkir',
-            ),
-          ],
-          const SizedBox(height: 20),
-          Text(
-            'Total: Rp$total',
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          const Text('Data contoh, pesanan belum dikirim ke server.'),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: siap
-                ? () {
-                    context.read<PesananContoh>().pesan(
-                      namaMenu: item.namaMenu,
-                      namaMerchant: item.namaMerchant,
-                      jumlah: _jumlah,
-                      hargaKhusus: item.hargaKhusus,
-                      alamatAntar: antar ? _lokasi?.nama : null,
-                    );
-                    context.pushReplacement('/customer/pesanan');
-                  }
+          const Expanded(child: Text('Jumlah')),
+          IconButton(
+            onPressed: jumlah > 1
+                ? () => setState(() => _jumlah = jumlah - 1)
                 : null,
-            child: const Text('Konfirmasi Pesanan'),
+            icon: const Icon(Icons.remove),
+          ),
+          Text('$jumlah'),
+          IconButton(
+            onPressed: jumlah < item.stok
+                ? () => setState(() => _jumlah = jumlah + 1)
+                : null,
+            icon: const Icon(Icons.add),
           ),
         ],
       ),
-    );
+      const SizedBox(height: 12),
+      SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'ambil', label: Text('Ambil sendiri')),
+          ButtonSegment(value: 'antar', label: Text('Diantar')),
+        ],
+        selected: {_metode},
+        onSelectionChanged: (pilihan) =>
+            setState(() => _metode = pilihan.first),
+      ),
+      if (antar) ...[
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () async {
+            final titik = await pilihLokasi(context);
+            if (titik != null && mounted) setState(() => _lokasi = titik);
+          },
+          icon: const Icon(Icons.place),
+          label: Text(_lokasi?.nama ?? 'Pilih lokasi antar'),
+        ),
+        const SizedBox(height: 8),
+        // Ongkir wajib tampil sebelum konfirmasi, jadi antar menunggu server.
+        const Text('Pesan antar menunggu endpoint ongkir di server.'),
+      ],
+      const SizedBox(height: 20),
+      Text(
+        'Total makanan: ${rupiah(item.hargaKhusus * jumlah)}',
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 16),
+      if (antar)
+        const FilledButton(onPressed: null, child: Text('Konfirmasi Pesanan'))
+      else
+        TombolAksi(label: 'Konfirmasi Pesanan', aksi: () => _pesan(jumlah)),
+    ];
   }
 }

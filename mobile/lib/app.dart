@@ -5,8 +5,6 @@ import 'package:provider/provider.dart';
 import 'auth/auth_state.dart';
 import 'core/api_client.dart';
 import 'core/notifikasi.dart';
-import 'customer/pesanan.dart';
-import 'driver/driver.dart';
 import 'merchant/toko.dart';
 import 'router.dart';
 
@@ -30,23 +28,20 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
   @override
   void initState() {
     super.initState();
-    jenisDiketuk.addListener(_bukaNotifikasi);
+    notifikasiDiketuk.addListener(_bukaNotifikasi);
   }
 
   // Router sendiri yang mengalihkan jika role tidak cocok.
   void _bukaNotifikasi() {
-    final tujuan = switch (jenisDiketuk.value) {
-      'driver_batal' || 'tanpa_jawaban' || 'tanpa_driver' => '/customer/pesanan',
-      'tawaran_baru' => '/driver',
-      _ => null,
-    };
-    if (tujuan != null) _router.go(tujuan);
-    jenisDiketuk.value = null;
+    final tujuan = tujuanNotifikasi(notifikasiDiketuk.value);
+    if (tujuan == null) return;
+    _router.go(tujuan);
+    notifikasiDiketuk.value = null;
   }
 
   @override
   void dispose() {
-    jenisDiketuk.removeListener(_bukaNotifikasi);
+    notifikasiDiketuk.removeListener(_bukaNotifikasi);
     _router.dispose();
     super.dispose();
   }
@@ -56,10 +51,6 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider<TokoContoh>(create: (_) => TokoContoh()),
-        ChangeNotifierProvider<DriverContoh>(create: (_) => DriverContoh()),
-        ChangeNotifierProvider<PesananContoh>(
-          create: (_) => PesananContoh(),
-        ),
         ChangeNotifierProvider<AuthState>.value(
           value: widget.auth,
         ),

@@ -27,6 +27,9 @@ class ApiClient {
   final Duration timeout;
   final http.Client _client;
 
+  /// Dipanggil saat server menolak token yang dikirim (sesi habis).
+  void Function(String token)? saatSesiHabis;
+
   Future<Object?> get(String path) => _send('GET', path);
 
   Future<Object?> post(String path, [Object? body]) => _send('POST', path, body);
@@ -56,6 +59,10 @@ class ApiClient {
       throw const ApiException('Server terlalu lama merespons. Coba lagi.');
     } on http.ClientException {
       throw const ApiException('Tidak bisa terhubung ke server.');
+    }
+
+    if (response.statusCode == 401 && token != null) {
+      saatSesiHabis?.call(token);
     }
 
     final data = _decode(response);

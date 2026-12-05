@@ -2,7 +2,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api_client.dart';
 import '../../customer/pesanan.dart';
+import '../../widgets/muat_data.dart';
 import 'batal_pesanan.dart';
 
 /// Pilihan saat driver membatalkan sebelum mengambil makanan.
@@ -11,45 +13,54 @@ class DriverBatalScreen extends StatelessWidget {
 
   final int pesananId;
 
+  Future<void> _kirim(BuildContext context, String aksi) async {
+    final api = context.read<ApiClient>();
+    final berhasil = await jalankanAksi(
+      context,
+      () => api.post('/pesanan/$pesananId/$aksi'),
+    );
+    if (berhasil && context.mounted) context.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final store = context.watch<PesananContoh>();
-    final menunggu = store.daftar.any(
-      (p) => p.id == pesananId && p.status == 'menunggu_customer',
-    );
+    final api = context.read<ApiClient>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Driver Membatalkan')),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: menunggu
-              ? [
-                  const Text(
-                    'Lanjutkan mencari driver lain? Tanpa jawaban dalam '
-                    '5 menit, pesanan dibatalkan.',
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: () {
-                      store.lanjutkanPencarian(pesananId);
-                      context.pop();
-                    },
-                    child: const Text('Lanjutkan cari driver'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: () async {
-                      if (!await konfirmasiBatal(context)) return;
-                      store.batalkan(pesananId);
-                      if (context.mounted) context.pop();
-                    },
-                    child: const Text('Batalkan pesanan'),
-                  ),
-                ]
-              : const [Text('Pesanan ini sudah tidak menunggu jawaban.')],
-        ),
+      body: MuatData<List<Pesanan>>(
+        ambil: () => ambilPesanan(api, '/pesanan'),
+        selang: const Duration(seconds: 10),
+        isi: (context, daftar, _) {
+          final menunggu = daftar.any(
+            (p) => p.id == pesananId && p.status == 'menunggu_customer',
+          );
+          if (!menunggu) {
+            return const [Text('Pesanan ini sudah tidak menunggu jawaban.')];
+          }
+          return [
+            const Text(
+              'Lanjutkan mencari driver lain? Tanpa jawaban dalam 5 menit, '
+              'pesanan dibatalkan.',
+            ),
+            const SizedBox(height: 24),
+            TombolAksi(
+              label: 'Lanjutkan cari driver',
+              aksi: () => _kirim(context, 'lanjutkan'),
+            ),
+            const SizedBox(height: 8),
+            TombolAksi(
+              label: 'Batalkan pesanan',
+              utama: false,
+              aksi: () async {
+                if (!await konfirmasiBatal(context) || !context.mounted) {
+                  return;
+                }
+                await _kirim(context, 'batal');
+              },
+            ),
+          ];
+        },
       ),
     );
   }

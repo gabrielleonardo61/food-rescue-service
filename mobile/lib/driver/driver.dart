@@ -1,12 +1,13 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
-
+import '../core/api_client.dart';
 import '../core/lokasi.dart';
+import '../customer/pesanan.dart';
 
-/// Isi penting dari poin_service.get_tawaran.
+/// Isi poin_service.get_tawaran.
 class Tawaran {
   const Tawaran({
+    required this.id,
+    required this.sisaDetik,
+    required this.batasDetik,
     required this.namaMenu,
     required this.jumlah,
     required this.namaMerchant,
@@ -15,11 +16,49 @@ class Tawaran {
     required this.pendapatan,
     required this.beratTotalGram,
     required this.ruas,
+    required this.polylines,
     required this.merchant,
     required this.customer,
-    this.polylines = const [],
   });
 
+  factory Tawaran.fromJson(Map<String, dynamic> json) {
+    final legs = daftarDari(json['legs']);
+    final titik = json['titik'] as Map;
+    Titik baca(String kunci, String nama) {
+      final t = titik[kunci] as Map;
+      return Titik(
+        nama,
+        (t['lat'] as num).toDouble(),
+        (t['lng'] as num).toDouble(),
+      );
+    }
+
+    return Tawaran(
+      id: json['id'] as int,
+      sisaDetik: json['sisa_detik'] as int,
+      batasDetik: json['batas_detik'] as int,
+      namaMenu: json['nama_menu'] as String,
+      jumlah: json['jumlah'] as int,
+      namaMerchant: json['nama_merchant'] as String,
+      alamatMerchant: json['alamat_merchant'] as String? ?? '-',
+      alamatAntar: json['alamat_antar'] as String,
+      pendapatan: json['pendapatan'] as int,
+      beratTotalGram: json['berat_total_gram'] as int?,
+      ruas: [
+        for (var i = 0; i < legs.length; i++)
+          '${i == 0 ? 'Ke merchant' : 'Ke customer'}: '
+              '${kilometer(legs[i]['jarak_meter'] as int)}, '
+              '${menit(legs[i]['durasi_detik'] as int)}',
+      ],
+      polylines: [for (final l in legs) l['polyline'] as String? ?? ''],
+      merchant: baca('merchant', 'Merchant'),
+      customer: baca('customer', 'Customer'),
+    );
+  }
+
+  final int id;
+  final int sisaDetik;
+  final int batasDetik;
   final String namaMenu;
   final int jumlah;
   final String namaMerchant;
@@ -28,121 +67,41 @@ class Tawaran {
   final int pendapatan;
   final int? beratTotalGram;
   final List<String> ruas;
+  final List<String> polylines;
   final Titik merchant;
   final Titik customer;
-  final List<String> polylines;
 }
 
-const tawaranContoh = Tawaran(
-  namaMenu: 'Nasi Ayam',
-  jumlah: 2,
-  namaMerchant: 'Warung Contoh',
-  alamatMerchant: 'Stasiun UI',
-  alamatAntar: 'Asrama UI',
-  pendapatan: 7200,
-  beratTotalGram: 700,
-  ruas: ['Ke merchant: 1,2 km, 5 menit', 'Ke customer: 2,0 km, 8 menit'],
-  merchant: Titik('Merchant', -6.3611, 106.8317),
-  customer: Titik('Customer', -6.3488, 106.8296),
-);
+String kilometer(int meter) =>
+    '${(meter / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
 
-enum TahapTugas { tidakAda, keMerchant, keCustomer }
+String menit(int detik) => '${(detik / 60).ceil()} menit';
 
-class Riwayat {
-  const Riwayat(this.namaMenu, this.selesai, this.pendapatan);
+/// Hanya untuk melihat tampilan kartu tawaran saat pengembangan.
+Tawaran tawaranContoh() => Tawaran.fromJson({
+  'id': 0,
+  'sisa_detik': 30,
+  'batas_detik': 30,
+  'nama_menu': 'Nasi Ayam',
+  'jumlah': 2,
+  'nama_merchant': 'Warung Contoh',
+  'alamat_merchant': 'Stasiun UI',
+  'alamat_antar': 'Asrama UI',
+  'pendapatan': 7200,
+  'berat_total_gram': 700,
+  'legs': [
+    {'jarak_meter': 1200, 'durasi_detik': 300, 'polyline': ''},
+    {'jarak_meter': 2000, 'durasi_detik': 480, 'polyline': ''},
+  ],
+  'titik': {
+    'merchant': {'lat': -6.3611, 'lng': 106.8317},
+    'customer': {'lat': -6.3488, 'lng': 106.8296},
+  },
+});
 
-  final String namaMenu;
-  final bool selesai;
-  final int pendapatan;
-}
-
-/// Data contoh di memori sampai endpoint driver tersedia.
-class DriverContoh extends ChangeNotifier {
-  static const batasDetik = 30;
-  static const kodeContoh = 'DRV567';
-
-  bool online = false;
-  Tawaran? tawaran;
-  int sisaDetik = 0;
-  TahapTugas tahap = TahapTugas.tidakAda;
-  Tawaran? tugas;
-  final List<Riwayat> riwayat = [];
-  double totalKm = 0;
-  double dampakKg = 0;
-  Timer? _hitungMundur;
-
-  int get pendapatan => riwayat.fold(0, (a, r) => a + r.pendapatan);
-
-  void aturOnline(bool nilai) {
-    online = nilai;
-    if (!nilai) _tutupTawaran();
-    notifyListeners();
-  }
-
-  void munculkanTawaran() {
-    if (!online || tahap != TahapTugas.tidakAda) return;
-    _hitungMundur?.cancel();
-    tawaran = tawaranContoh;
-    sisaDetik = batasDetik;
-    _hitungMundur = Timer.periodic(const Duration(seconds: 1), (_) {
-      sisaDetik--;
-      if (sisaDetik <= 0) _tutupTawaran();
-      notifyListeners();
-    });
-    notifyListeners();
-  }
-
-  void terima() {
-    if (tawaran == null) return;
-    tugas = tawaran;
-    tahap = TahapTugas.keMerchant;
-    _tutupTawaran();
-    notifyListeners();
-  }
-
-  void lewati() {
-    _tutupTawaran();
-    notifyListeners();
-  }
-
-  void merchantMemverifikasi() {
-    if (tahap != TahapTugas.keMerchant) return;
-    tahap = TahapTugas.keCustomer;
-    notifyListeners();
-  }
-
-  /// Di luar 100 m dari titik antar berarti gagal terkirim.
-  bool tandaiTerkirim(double jarakKeTitikMeter) {
-    final t = tugas;
-    if (t == null || tahap != TahapTugas.keCustomer) return false;
-    final selesai = jarakKeTitikMeter <= 100;
-    riwayat.insert(0, Riwayat(t.namaMenu, selesai, selesai ? t.pendapatan : 0));
-    if (selesai) {
-      totalKm += 3.2;
-      dampakKg += (t.beratTotalGram ?? 0) / 1000;
-    }
-    _akhiriTugas();
-    return selesai;
-  }
-
-  void batalkanTugas() => _akhiriTugas();
-
-  void _akhiriTugas() {
-    tugas = null;
-    tahap = TahapTugas.tidakAda;
-    notifyListeners();
-  }
-
-  void _tutupTawaran() {
-    _hitungMundur?.cancel();
-    _hitungMundur = null;
-    tawaran = null;
-    sisaDetik = 0;
-  }
-
-  @override
-  void dispose() {
-    _hitungMundur?.cancel();
-    super.dispose();
-  }
+Future<Pesanan?> ambilTugas(ApiClient api) async {
+  final data = await api.get('/driver/tugas');
+  return data == null
+      ? null
+      : Pesanan.fromJson(Map<String, dynamic>.from(data as Map));
 }

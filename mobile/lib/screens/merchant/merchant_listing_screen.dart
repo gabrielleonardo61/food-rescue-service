@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/format.dart';
 import '../../merchant/toko.dart';
+import '../../widgets/muat_data.dart';
 
 class MerchantListingScreen extends StatefulWidget {
   const MerchantListingScreen({super.key});
@@ -60,7 +61,7 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
     context,
   ).showSnackBar(SnackBar(content: Text(teks)));
 
-  void _simpan() {
+  Future<void> _simpan(Future<void> Function() muatUlang) async {
     final cocok = _menus.where((m) => m['id'] == _menuId);
     final harga = int.tryParse(_harga.text.trim());
     final stok = int.tryParse(_stok.text.trim());
@@ -72,36 +73,40 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
     }
     if (stok == null || stok < 1) return _pesan('Stok minimal 1.');
 
-    context.read<TokoContoh>().tambahListing(
-      ListingToko(
-        namaMenu: menu['nama_menu'] as String,
-        hargaKhusus: harga,
-        stok: stok,
-        batas: DateTime.now().add(Duration(hours: _jam)),
-      ),
+    final api = context.read<ApiClient>();
+    final berhasil = await jalankanAksi(
+      context,
+      () => api.post('/merchant/listing', {
+        'food_item_id': menu['id'],
+        'harga_khusus': harga,
+        'stok': stok,
+        'batas_waktu_pengambilan': DateTime.now()
+            .add(Duration(hours: _jam))
+            .toIso8601String(),
+      }),
+      sukses: 'Listing diterbitkan.',
     );
+    if (!berhasil || !mounted) return;
     _harga.clear();
     _stok.clear();
-    _pesan('Listing contoh dibuat.');
+    await muatUlang();
   }
 
   @override
   Widget build(BuildContext context) {
-    final listing = context.watch<TokoContoh>().listing;
+    final api = context.read<ApiClient>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Listing Surplus')),
       body: _memuat
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                const Text('Listing masih data contoh. Menu diambil dari server.'),
+          : MuatData<List<ListingToko>>(
+              ambil: () => ambilListingToko(api),
+              isi: (context, listing, muatUlang) => [
                 if (_error != null) ...[
                   Text(_error!),
                   TextButton(onPressed: _muat, child: const Text('Coba Lagi')),
                 ],
-                const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: _menuId,
                   decoration: const InputDecoration(labelText: 'Menu'),
@@ -139,17 +144,19 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
                   onChanged: (v) => setState(() => _jam = v ?? _jam),
                 ),
                 const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _simpan,
-                  child: const Text('Buat Listing'),
+                TombolAksi(
+                  label: 'Buat Listing',
+                  aksi: () => _simpan(muatUlang),
                 ),
                 const SizedBox(height: 16),
+                if (listing.isEmpty) const Text('Belum ada listing.'),
                 for (final l in listing)
                   Card(
                     child: ListTile(
                       title: Text(l.namaMenu),
                       subtitle: Text(
-                        'Stok ${l.stok}, sampai ${l.batas.hour}.'
+                        '${l.status} - stok ${l.stok}, sampai '
+                        '${tanggalIso(l.batas)} ${l.batas.hour}.'
                         '${l.batas.minute.toString().padLeft(2, '0')}',
                       ),
                       trailing: Text(rupiah(l.hargaKhusus)),
