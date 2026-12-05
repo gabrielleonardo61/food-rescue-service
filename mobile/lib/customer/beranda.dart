@@ -1,3 +1,6 @@
+import '../core/api_client.dart';
+import 'pesanan.dart';
+
 /// Bentuk data mengikuti keluaran beranda_service.get_beranda di backend.
 class ListingBeranda {
   const ListingBeranda({
@@ -74,39 +77,31 @@ class Beranda {
   final List<ListingBeranda> untukmu;
 }
 
-/// Data contoh sampai endpoint beranda dari Peran 2 tersedia.
-Beranda berandaContoh() {
-  Map<String, dynamic> listing(
-    int id,
-    String menu,
-    int normal,
-    int khusus,
-    int jam,
-    int jarak,
-  ) => {
-    'listing_id': id,
-    'nama_menu': menu,
-    'kategori': 'Makanan',
-    'foto_url': null,
-    'merchant_id': 1,
-    'nama_merchant': 'Warung Contoh',
-    'harga_normal': normal,
-    'harga_khusus': khusus,
-    'diskon_persen': (normal - khusus) * 100 ~/ normal,
-    'stok': 5,
-    'batas_waktu_pengambilan': DateTime.now()
-        .add(Duration(hours: jam))
-        .toIso8601String(),
-    'jarak_meter': jarak,
-  };
-
-  final ayam = listing(1, 'Nasi Ayam', 20000, 12000, 3, 1500);
-  final roti = listing(2, 'Roti Cokelat', 10000, 4000, 5, 600);
-
-  return Beranda.fromJson({
-    'diskon_terbesar': [roti, ayam],
-    'segera_berakhir': [ayam, roti],
-    'terdekat': [roti, ayam],
-    'untukmu': [ayam],
-  });
+/// Listing dari GET /listing, dipakai selama endpoint beranda belum ada.
+ListingBeranda dariListing(Map<String, dynamic> json) {
+  final normal = json['harga_normal'] as int;
+  final khusus = json['harga_khusus'] as int;
+  // Dibulatkan ke bawah, sama dengan beranda_service.
+  final diskon = normal > 0 ? (normal - khusus) * 100 ~/ normal : 0;
+  return ListingBeranda(
+    listingId: json['id'] as int,
+    namaMenu: json['nama_menu'] as String,
+    kategori: null,
+    merchantId: 0,
+    namaMerchant: json['nama_merchant'] as String,
+    hargaNormal: normal,
+    hargaKhusus: khusus,
+    diskonPersen: diskon < 0 ? 0 : diskon,
+    stok: json['stok'] as int,
+    batasPengambilan: DateTime.parse(json['batas_waktu_pengambilan'] as String),
+  );
 }
+
+Future<List<ListingBeranda>> ambilListing(ApiClient api) async =>
+    daftarDari(await api.get('/listing')).map(dariListing).toList();
+
+List<ListingBeranda> diskonTerbesar(List<ListingBeranda> semua) =>
+    (semua.where((l) => l.diskonPersen > 0).toList()
+          ..sort((a, b) => b.diskonPersen - a.diskonPersen))
+        .take(10)
+        .toList();

@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../auth/auth_state.dart';
+import '../../core/api_client.dart';
 import '../../core/lokasi.dart';
 import '../../customer/beranda.dart';
+import '../../widgets/muat_data.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   const CustomerHomeScreen({super.key});
@@ -14,7 +16,6 @@ class CustomerHomeScreen extends StatefulWidget {
 }
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  late final Beranda _beranda = berandaContoh();
   bool _adaLokasi = false;
   String? _errorLokasi;
 
@@ -35,6 +36,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final nama = context.watch<AuthState>().user?.nama ?? '';
+    final api = context.read<ApiClient>();
 
     return Scaffold(
       appBar: AppBar(
@@ -52,35 +54,38 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+      body: MuatData<List<ListingBeranda>>(
+        ambil: () => ambilListing(api),
+        isi: (context, semua, muatUlang) => [
           Text(
             'Halo, $nama',
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 8),
-          const Text('Data contoh, belum terhubung ke server.'),
-          ..._bagian('Diskon Terbesar', _beranda.diskonTerbesar),
-          ..._bagian('Segera Berakhir', _beranda.segeraBerakhir),
+          ..._bagian('Diskon Terbesar', diskonTerbesar(semua), muatUlang),
+          // GET /listing sudah urut dari batas pengambilan terdekat.
+          ..._bagian('Segera Berakhir', semua.take(10).toList(), muatUlang),
+          const SizedBox(height: 20),
           if (_adaLokasi)
-            ..._bagian('Terdekat', _beranda.terdekat)
-          else ...[
-            const SizedBox(height: 20),
+            const Text('Terdekat: menunggu endpoint beranda di server.')
+          else
             OutlinedButton.icon(
               onPressed: _izinkanLokasi,
               icon: const Icon(Icons.my_location),
               label: const Text('Izinkan lokasi untuk melihat Terdekat'),
             ),
-            if (_errorLokasi != null) Text(_errorLokasi!),
-          ],
-          ..._bagian('Untukmu', _beranda.untukmu),
+          if (_errorLokasi != null) Text(_errorLokasi!),
+          const SizedBox(height: 12),
+          const Text('Untukmu: menunggu endpoint beranda di server.'),
         ],
       ),
     );
   }
 
-  List<Widget> _bagian(String judul, List<ListingBeranda> daftar) => [
+  List<Widget> _bagian(
+    String judul,
+    List<ListingBeranda> daftar,
+    Future<void> Function() muatUlang,
+  ) => [
     const SizedBox(height: 20),
     Text(
       judul,
@@ -90,10 +95,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     if (daftar.isEmpty)
       const Text('Belum ada makanan.')
     else
-      ...daftar.map(_kartu),
+      ...daftar.map((item) => _kartu(item, muatUlang)),
   ];
 
-  Widget _kartu(ListingBeranda item) {
+  Widget _kartu(ListingBeranda item, Future<void> Function() muatUlang) {
     final jam = item.batasPengambilan.hour.toString().padLeft(2, '0');
     final menit = item.batasPengambilan.minute.toString().padLeft(2, '0');
     final jarak = item.jarakMeter;
@@ -103,7 +108,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
     return Card(
       child: ListTile(
-        onTap: () => context.push('/customer/pesan/${item.listingId}'),
+        onTap: () async {
+          await context.push('/customer/pesan/${item.listingId}');
+          if (mounted) await muatUlang(); // stok bisa sudah berubah
+        },
         title: Text(item.namaMenu),
         subtitle: Text(
           '${item.namaMerchant}$jarakTeks\n'

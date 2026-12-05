@@ -1,32 +1,29 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foodrescue/customer/pesanan.dart';
 
+Pesanan pesanan(String metode, String status) => Pesanan.fromJson({
+  'id': 1,
+  'nama_menu': 'Nasi',
+  'nama_merchant': 'Warung',
+  'jumlah': 2,
+  'harga_khusus': 5000,
+  'status': status,
+  'metode': metode,
+  'ongkir': metode == 'antar' ? 8000 : 0,
+  'pickup_code': 'ABC234',
+});
+
 void main() {
   test('kode pickup hanya untuk pesanan ambil yang dikonfirmasi', () {
-    final store = PesananContoh();
-    final ambil = store.daftar.firstWhere((p) => p.metode == 'ambil');
-    expect(ambil.kodeYangTampil, 'ABC234');
-    expect(ambil.denganStatus('pending').kodeYangTampil, isNull);
-
-    final antar = store.daftar.firstWhere((p) => p.metode == 'antar');
-    expect(antar.denganStatus('dikonfirmasi').kodeYangTampil, isNull);
-    expect(antar.denganStatus('dikonfirmasi').labelStatus, 'Mencari driver');
+    expect(pesanan('ambil', 'dikonfirmasi').kodeYangTampil, 'ABC234');
+    expect(pesanan('ambil', 'pending').kodeYangTampil, isNull);
+    expect(pesanan('antar', 'dikonfirmasi').kodeYangTampil, isNull);
+    expect(pesanan('antar', 'dikonfirmasi').labelStatus, 'Mencari driver');
   });
 
-  test('pesanan antar memakai ongkir dan bisa dibatalkan', () {
-    final store = PesananContoh();
-    store.pesan(
-      namaMenu: 'Nasi',
-      namaMerchant: 'Warung',
-      jumlah: 2,
-      hargaKhusus: 5000,
-      alamatAntar: 'Asrama UI',
-    );
-    final baru = store.daftar.first;
-    expect(baru.total, 18000);
-
-    store.batalkan(baru.id);
-    expect(store.daftar.first.status, 'dibatalkan');
-    expect(store.daftar.first.bisaDibatalkan, isFalse);
+  test('total memakai ongkir dan status akhir tidak bisa dibatalkan', () {
+    expect(pesanan('antar', 'diantar').total, 18000);
+    expect(pesanan('antar', 'diantar').bisaDibatalkan, isTrue);
+    expect(pesanan('antar', 'gagal_terkirim').bisaDibatalkan, isFalse);
   });
 }

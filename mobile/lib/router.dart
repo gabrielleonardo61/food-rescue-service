@@ -21,7 +21,12 @@ import 'screens/pendaftaran_screen.dart';
 import 'screens/register_screen.dart';
 
 /// Aturan akses halaman. Mengembalikan tujuan pengalihan, atau null.
-String? redirectFor(AuthStatus status, UserRole? role, String location) {
+String? redirectFor(
+  AuthStatus status,
+  UserRole? role,
+  String location, {
+  String statusAkun = 'aktif',
+}) {
   if (status == AuthStatus.loading) {
     return location == '/memuat' ? null : '/memuat';
   }
@@ -32,6 +37,11 @@ String? redirectFor(AuthStatus status, UserRole? role, String location) {
   }
 
   final home = '/${role.name}';
+  // Akun yang belum diterima hanya boleh melihat status pendaftaran.
+  if (role != UserRole.customer && statusAkun != 'aktif') {
+    final halamanStatus = '$home/pendaftaran';
+    return location == halamanStatus ? null : halamanStatus;
+  }
   final allowed = location == home || location.startsWith('$home/');
 
   return allowed ? null : home;
@@ -39,8 +49,12 @@ String? redirectFor(AuthStatus status, UserRole? role, String location) {
 
 GoRouter createRouter(AuthState auth) => GoRouter(
       refreshListenable: auth,
-      redirect: (context, state) =>
-          redirectFor(auth.status, auth.user?.role, state.matchedLocation),
+      redirect: (context, state) => redirectFor(
+        auth.status,
+        auth.user?.role,
+        state.matchedLocation,
+        statusAkun: auth.user?.statusAkun ?? 'aktif',
+      ),
       routes: [
         GoRoute(
           path: '/',

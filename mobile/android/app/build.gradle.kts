@@ -6,6 +6,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Dipasang hanya bila google-services.json ada, jadi anggota tim yang belum
+// punya filenya tetap bisa membangun aplikasi (tanpa notifikasi push).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val localProps = Properties().apply {
     val berkas = rootProject.file("local.properties")
     if (berkas.exists()) berkas.inputStream().use { load(it) }

@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:foodrescue/auth/auth_state.dart';
+import 'package:foodrescue/auth/session.dart';
+import 'package:foodrescue/core/notifikasi.dart';
 import 'package:foodrescue/core/polyline.dart';
 import 'package:foodrescue/driver/driver.dart';
-import 'package:foodrescue/merchant/toko.dart';
 import 'package:foodrescue/pendaftaran/periode.dart';
+import 'package:foodrescue/router.dart';
 
 void main() {
   test('polyline terenkode terbaca', () {
@@ -12,29 +15,39 @@ void main() {
     expect(titik.first[1], closeTo(-120.2, 0.00001));
   });
 
-  test('periode pendaftaran', () {
-    expect(periodePendaftaran(DateTime(2027, 1, 14)).buka, isTrue);
-    expect(periodePendaftaran(DateTime(2027, 1, 15)).buka, isFalse);
-    expect(
-      periodePendaftaran(DateTime(2026, 12, 3)).bukaBerikutnya,
-      DateTime(2027, 1, 1),
+  test('periode pendaftaran dari server terbaca', () {
+    final periode = Periode.fromJson({
+      'buka': false,
+      'kuartal': '2026-Q4',
+      'tutup': '2026-10-14',
+      'buka_berikutnya': '2027-01-01',
+    });
+    expect(periode.buka, isFalse);
+    expect(periode.bukaBerikutnya, DateTime(2027, 1, 1));
+  });
+
+  test('merchant yang belum diterima hanya melihat status', () {
+    String? tujuan(String lokasi) => redirectFor(
+      AuthStatus.loggedIn,
+      UserRole.merchant,
+      lokasi,
+      statusAkun: 'ditolak',
     );
+    expect(tujuan('/merchant'), '/merchant/pendaftaran');
+    expect(tujuan('/merchant/menu'), '/merchant/pendaftaran');
+    expect(tujuan('/merchant/pendaftaran'), isNull);
   });
 
-  test('kode merchant hanya bisa dipakai sekali', () {
-    final toko = TokoContoh();
-    expect(toko.verifikasi('pck234'), isTrue);
-    expect(toko.verifikasi('PCK234'), isFalse);
+  test('notifikasi driver batal membuka halaman pilihan', () {
+    final isi = isiNotifikasi({'jenis': 'driver_batal', 'order_id': '7'});
+    expect(tujuanNotifikasi(isi), '/customer/pesanan/7/driver-batal');
+    expect(tujuanNotifikasi('tanpa_jawaban:7'), '/customer/pesanan');
+    expect(tujuanNotifikasi('tawaran_baru:7'), '/driver');
   });
 
-  test('terkirim lebih dari 100 m dianggap gagal', () {
-    final driver = DriverContoh()..aturOnline(true);
-    addTearDown(driver.dispose);
-    driver
-      ..munculkanTawaran()
-      ..terima()
-      ..merchantMemverifikasi();
-    expect(driver.tandaiTerkirim(150), isFalse);
-    expect(driver.pendapatan, 0);
+  test('tawaran terbaca sesuai bentuk dari server', () {
+    final tawaran = tawaranContoh();
+    expect(tawaran.ruas.first, 'Ke merchant: 1,2 km, 5 menit');
+    expect(tawaran.pendapatan, 7200);
   });
 }

@@ -1,6 +1,7 @@
-import 'package:flutter/foundation.dart';
+import '../core/api_client.dart';
 
-/// Kunci mengikuti hasil order_service.get_customer_orders di backend.
+/// Pesanan dari API. Isi kunci tergantung siapa yang meminta
+/// (lihat api/serialisasi.py).
 class Pesanan {
   const Pesanan({
     required this.id,
@@ -13,7 +14,30 @@ class Pesanan {
     this.ongkir = 0,
     this.pickupCode,
     this.alamatAntar,
+    this.alamatMerchant,
+    this.namaCustomer,
+    this.namaDriver,
+    this.latAntar,
+    this.lngAntar,
   });
+
+  factory Pesanan.fromJson(Map<String, dynamic> json) => Pesanan(
+    id: json['id'] as int,
+    namaMenu: json['nama_menu'] as String,
+    namaMerchant: json['nama_merchant'] as String? ?? '',
+    jumlah: json['jumlah'] as int,
+    hargaKhusus: json['harga_khusus'] as int,
+    status: json['status'] as String,
+    metode: json['metode'] as String,
+    ongkir: json['ongkir'] as int? ?? 0,
+    pickupCode: json['pickup_code'] as String?,
+    alamatAntar: json['alamat_antar'] as String?,
+    alamatMerchant: json['alamat_merchant'] as String?,
+    namaCustomer: json['nama_customer'] as String?,
+    namaDriver: json['nama_driver'] as String?,
+    latAntar: (json['lat_antar'] as num?)?.toDouble(),
+    lngAntar: (json['lng_antar'] as num?)?.toDouble(),
+  );
 
   final int id;
   final String namaMenu;
@@ -25,6 +49,11 @@ class Pesanan {
   final int ongkir;
   final String? pickupCode;
   final String? alamatAntar;
+  final String? alamatMerchant;
+  final String? namaCustomer;
+  final String? namaDriver;
+  final double? latAntar;
+  final double? lngAntar;
 
   bool get diantar => metode == 'antar';
 
@@ -54,85 +83,14 @@ class Pesanan {
     'gagal_terkirim' => 'Pesanan gagal terkirim',
     _ => status,
   };
-
-  Pesanan denganStatus(String statusBaru) => Pesanan(
-    id: id,
-    namaMenu: namaMenu,
-    namaMerchant: namaMerchant,
-    jumlah: jumlah,
-    hargaKhusus: hargaKhusus,
-    status: statusBaru,
-    metode: metode,
-    ongkir: ongkir,
-    pickupCode: pickupCode,
-    alamatAntar: alamatAntar,
-  );
 }
 
-/// Data contoh di memori sampai endpoint pesanan dari Peran 3 tersedia.
-class PesananContoh extends ChangeNotifier {
-  final List<Pesanan> _daftar = [
-    const Pesanan(
-      id: 3,
-      namaMenu: 'Nasi Ayam',
-      namaMerchant: 'Warung Contoh',
-      jumlah: 1,
-      hargaKhusus: 12000,
-      status: 'menunggu_customer',
-      metode: 'antar',
-      ongkir: 8000,
-      alamatAntar: 'Asrama UI',
-    ),
-    const Pesanan(
-      id: 2,
-      namaMenu: 'Roti Cokelat',
-      namaMerchant: 'Warung Contoh',
-      jumlah: 2,
-      hargaKhusus: 4000,
-      status: 'dikonfirmasi',
-      metode: 'ambil',
-      pickupCode: 'ABC234',
-    ),
-  ];
-
-  List<Pesanan> get daftar => List.unmodifiable(_daftar);
-
-  /// Nilai contoh. Ongkir asli selalu dari backend, tidak dihitung aplikasi.
-  int ongkirContoh() => 8000;
-
-  void pesan({
-    required String namaMenu,
-    required String namaMerchant,
-    required int jumlah,
-    required int hargaKhusus,
-    String? alamatAntar,
-  }) {
-    final idBaru = _daftar.fold(0, (a, p) => p.id > a ? p.id : a) + 1;
-    _daftar.insert(
-      0,
-      Pesanan(
-        id: idBaru,
-        namaMenu: namaMenu,
-        namaMerchant: namaMerchant,
-        jumlah: jumlah,
-        hargaKhusus: hargaKhusus,
-        status: 'pending',
-        metode: alamatAntar == null ? 'ambil' : 'antar',
-        ongkir: alamatAntar == null ? 0 : ongkirContoh(),
-        alamatAntar: alamatAntar,
-      ),
-    );
-    notifyListeners();
+List<Map<String, dynamic>> daftarDari(Object? data) {
+  if (data is! List) {
+    throw const ApiException('Data dari server tidak sesuai.');
   }
-
-  void batalkan(int id) => _ubah(id, 'dibatalkan');
-
-  void lanjutkanPencarian(int id) => _ubah(id, 'dikonfirmasi');
-
-  void _ubah(int id, String status) {
-    final i = _daftar.indexWhere((p) => p.id == id);
-    if (i < 0) return;
-    _daftar[i] = _daftar[i].denganStatus(status);
-    notifyListeners();
-  }
+  return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
 }
+
+Future<List<Pesanan>> ambilPesanan(ApiClient api, String path) async =>
+    daftarDari(await api.get(path)).map(Pesanan.fromJson).toList();

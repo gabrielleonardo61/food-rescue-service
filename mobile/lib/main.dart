@@ -27,6 +27,7 @@ void main() {
     storage: storage,
   );
 
+  apiClient.saatSesiHabis = auth.sesiHabis;
   auth.restore().then((_) => mulaiNotifikasi(apiClient, auth));
   runApp(
     FoodRescueApp(

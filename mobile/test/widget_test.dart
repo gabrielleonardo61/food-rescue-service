@@ -71,10 +71,36 @@ void main() {
     expect(redirectFor(AuthStatus.loggedOut, null, '/daftar'), isNull);
   });
 
-  test('data contoh beranda terbaca', () {
-    final beranda = berandaContoh();
-    expect(beranda.diskonTerbesar.first.diskonPersen, 60);
-    expect(beranda.untukmu, hasLength(1));
+  test('listing dari server diurutkan menurut diskon', () {
+    Map<String, dynamic> listing(int id, int khusus) => {
+      'id': id,
+      'nama_menu': 'Menu $id',
+      'nama_merchant': 'Warung',
+      'harga_normal': 10000,
+      'harga_khusus': khusus,
+      'stok': 1,
+      'batas_waktu_pengambilan': '2026-12-05T20:00:00',
+    };
+
+    final semua = [
+      dariListing(listing(1, 8000)),
+      dariListing(listing(2, 4000)),
+      dariListing(listing(3, 10000)),
+    ];
+    expect(diskonTerbesar(semua).map((l) => l.listingId), [2, 1]);
+  });
+
+  test('sesi yang ditolak server membuat aplikasi keluar', () async {
+    final storage = MemorySessionStorage();
+    final auth = newAuth(storage);
+    await auth.login('merchant@demo.com', 'password123');
+
+    await auth.sesiHabis('token-lain');
+    expect(auth.status, AuthStatus.loggedIn);
+
+    await auth.sesiHabis('token-tes');
+    expect(auth.status, AuthStatus.loggedOut);
+    expect(storage.session, isNull);
   });
 
   test('sesi tersimpan dipulihkan lalu hilang setelah logout', () async {
