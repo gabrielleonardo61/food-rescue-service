@@ -6,6 +6,7 @@ class User {
     required this.nama,
     required this.email,
     required this.role,
+    this.statusAkun = 'aktif',
   });
 
   factory User.fromJson(Map<String, dynamic> json) => User(
@@ -13,6 +14,7 @@ class User {
     nama: json['nama'] as String,
     email: json['email'] as String,
     role: UserRole.values.byName(json['role'] as String),
+    statusAkun: json['status_akun'] as String? ?? 'aktif',
   );
 
   final int id;
@@ -20,11 +22,23 @@ class User {
   final String email;
   final UserRole role;
 
+  /// 'aktif', 'ditolak', atau 'belum_mendaftar' (merchant dan driver).
+  final String statusAkun;
+
+  User denganStatus(String status) => User(
+    id: id,
+    nama: nama,
+    email: email,
+    role: role,
+    statusAkun: status,
+  );
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'nama': nama,
     'email': email,
     'role': role.name,
+    'status_akun': statusAkun,
   };
 }
 

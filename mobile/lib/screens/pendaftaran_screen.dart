@@ -1,9 +1,16 @@
 import 'package:flutter/foundation.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
+import '../auth/auth_repository.dart';
+import '../auth/auth_state.dart';
+import '../auth/session.dart';
+import '../core/api_client.dart';
 import '../core/format.dart';
 import '../core/lokasi.dart';
 import '../pendaftaran/periode.dart';
+import '../widgets/muat_data.dart';
 import '../widgets/peta.dart';
 
 /// Pilih daftar sebagai merchant atau driver.
@@ -32,6 +39,10 @@ Future<void> bukaFormMitra(BuildContext context, String role) => Navigator.of(
   context,
 ).push<void>(MaterialPageRoute(builder: (_) => FormMitraScreen(role: role)));
 
+Future<Periode> _ambilPeriode(ApiClient api) async => Periode.fromJson(
+  Map<String, dynamic>.from(await api.get('/pendaftaran/periode') as Map),
+);
+
 /// Status untuk akun merchant atau driver yang ditolak atau belum mendaftar.
 class StatusPendaftaranScreen extends StatelessWidget {
   const StatusPendaftaranScreen({super.key, required this.role});
@@ -40,28 +51,54 @@ class StatusPendaftaranScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final periode = periodePendaftaran(DateTime.now());
+    final api = context.read<ApiClient>();
+    final status = context.watch<AuthState>().user?.statusAkun ?? 'aktif';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Status Pendaftaran')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Text('Status asli menunggu server.'),
-          const SizedBox(height: 12),
-          const Text(
-            'Akun yang ditolak baru bisa mendaftar lagi di kuartal berikutnya.',
+      appBar: AppBar(
+        title: const Text('Status Pendaftaran'),
+        actions: [
+          IconButton(
+            tooltip: 'Keluar',
+            icon: const Icon(Icons.logout),
+            onPressed: () => context.read<AuthState>().logout(),
           ),
+        ],
+      ),
+      body: MuatData<Periode>(
+        ambil: () => _ambilPeriode(api),
+        isi: (context, periode, _) => [
           Text(
-            periode.buka
-                ? 'Pendaftaran sedang dibuka.'
-                : 'Dibuka lagi ${tanggalIso(periode.bukaBerikutnya)}.',
+            switch (status) {
+              'aktif' => 'Akun sudah diterima.',
+              'ditolak' => 'Pendaftaran ditolak.',
+              _ => 'Akun belum mendaftar.',
+            },
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () => bukaFormMitra(context, role),
-            child: const Text('Buka halaman pendaftaran'),
-          ),
+          const SizedBox(height: 8),
+          if (status == 'aktif')
+            FilledButton(
+              onPressed: () => context.go('/$role'),
+              child: const Text('Ke beranda'),
+            )
+          else ...[
+            if (status == 'ditolak')
+              const Text(
+                'Pendaftaran bisa diajukan lagi di kuartal berikutnya.',
+              ),
+            Text(
+              periode.buka
+                  ? 'Pendaftaran sedang dibuka.'
+                  : 'Pendaftaran dibuka lagi '
+                        '${tanggalIso(periode.bukaBerikutnya)}.',
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () => bukaFormMitra(context, role),
+              child: const Text('Buka halaman pendaftaran'),
+            ),
+          ],
         ],
       ),
     );
@@ -112,58 +149,152 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
   late final Map<String, TextEditingController> _teks = {
     for (final i in _isian) i.kunci: TextEditingController(),
   };
+  final _nama = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
 
-  bool _modeContoh = false;
+  Periode? _periode;
+  bool _modeUji = false;
   bool _setuju = false;
   bool _keamananPangan = false;
   String _jenis = 'makanan';
   Titik? _lokasi;
-  List<String>? _alasan;
+  bool _mengirim = false;
+  String? _error;
+  HasilPendaftaran? _hasil;
+  Session? _sesiBaru;
 
   bool get _merchant => widget.role == 'merchant';
 
   @override
+  void initState() {
+    super.initState();
+    _muatPeriode();
+  }
+
+  @override
   void dispose() {
-    for (final c in _teks.values) {
+    for (final c in [..._teks.values, _nama, _email, _password]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  // Hanya cek kelengkapan. Penilaian asli dilakukan server.
-  void _kirim() {
+  Future<void> _muatPeriode() async {
+    setState(() => _error = null);
+    try {
+      final periode = await _ambilPeriode(context.read<ApiClient>());
+      if (mounted) setState(() => _periode = periode);
+    } catch (e) {
+      if (mounted) setState(() => _error = pesanError(e));
+    }
+  }
+
+  // Penilaian dilakukan server; aplikasi hanya menyusun isian.
+  Map<String, Object?> _susunForm() {
+    String isi(String kunci) => _teks[kunci]!.text.trim();
+    return {
+      for (final i in _isian) i.kunci: isi(i.kunci),
+      if (!_merchant) 'tahun_motor': int.tryParse(isi('tahun_motor')),
+      if (_merchant) ...{
+        'jenis_usaha': _jenis,
+        'lat': _lokasi?.lat,
+        'lng': _lokasi?.lng,
+        'pernyataan_keamanan_pangan': _keamananPangan,
+      },
+      'setuju_sk': _setuju,
+    };
+  }
+
+  Future<void> _kirim() async {
+    final auth = context.read<AuthState>();
     setState(() {
-      _alasan = [
-        for (final i in _isian)
-          if (i.wajib && _teks[i.kunci]!.text.trim().isEmpty)
-            '${i.label} belum diisi',
-        if (_merchant && _lokasi == null) 'Lokasi toko di peta belum dipilih',
-        if (_merchant && !_keamananPangan)
-          'Pernyataan keamanan pangan belum disetujui',
-        if (!_setuju) 'Syarat dan ketentuan belum disetujui',
-      ];
+      _mengirim = true;
+      _error = null;
     });
+    try {
+      if (auth.status == AuthStatus.loggedIn) {
+        final hasil = await auth.repository.kirimPendaftaran(_susunForm());
+        await auth.aturStatusAkun(hasil.diterima ? 'aktif' : 'ditolak');
+        if (mounted) setState(() => _hasil = hasil);
+      } else {
+        final (sesi, hasil) = await auth.repository.daftarMitra(
+          nama: _nama.text,
+          email: _email.text,
+          password: _password.text,
+          role: widget.role,
+          form: _susunForm(),
+        );
+        if (mounted) {
+          setState(() {
+            _sesiBaru = sesi;
+            _hasil = hasil;
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = pesanError(e));
+    } finally {
+      if (mounted) setState(() => _mengirim = false);
+    }
+  }
+
+  Future<void> _selesai() async {
+    final auth = context.read<AuthState>();
+    final sesi = _sesiBaru;
+    Navigator.of(context).pop();
+    // Setelah masuk, router mengarahkan ke beranda atau halaman status.
+    if (sesi != null) await auth.pakaiSesi(sesi);
   }
 
   @override
   Widget build(BuildContext context) {
-    final periode = periodePendaftaran(DateTime.now());
-    final alasan = _alasan;
+    final judul = AppBar(title: Text('Daftar ${widget.role}'));
+    final hasil = _hasil;
+    final periode = _periode;
+    final baru = context.watch<AuthState>().status != AuthStatus.loggedIn;
 
-    if (!periode.buka && !_modeContoh) {
+    if (hasil != null) {
       return Scaffold(
-        appBar: AppBar(title: Text('Daftar ${widget.role}')),
+        appBar: judul,
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
             Text(
-              'Pendaftaran sedang ditutup. Dibuka berikutnya '
-              '${tanggalIso(periode.bukaBerikutnya)}.',
+              hasil.diterima ? 'Pendaftaran diterima.' : 'Pendaftaran ditolak.',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
+            for (final alasan in hasil.alasan) Text('- $alasan'),
             const SizedBox(height: 16),
-            if (kDebugMode)
+            FilledButton(onPressed: _selesai, child: const Text('Lanjut')),
+          ],
+        ),
+      );
+    }
+
+    if (periode == null || (!periode.buka && !_modeUji)) {
+      return Scaffold(
+        appBar: judul,
+        body: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            if (_error case final pesan?) ...[
+              Text(pesan),
+              TextButton(
+                onPressed: _muatPeriode,
+                child: const Text('Coba Lagi'),
+              ),
+            ] else if (periode == null)
+              const Center(child: CircularProgressIndicator())
+            else
+              Text(
+                'Pendaftaran sedang ditutup. Dibuka berikutnya '
+                '${tanggalIso(periode.bukaBerikutnya)}.',
+              ),
+            const SizedBox(height: 16),
+            if (kDebugMode && periode != null)
               OutlinedButton(
-                onPressed: () => setState(() => _modeContoh = true),
+                onPressed: () => setState(() => _modeUji = true),
                 child: const Text('Lihat form (khusus uji coba)'),
               ),
           ],
@@ -172,13 +303,31 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text('Daftar ${widget.role}')),
+      appBar: judul,
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Form contoh, belum dikirim ke server.'),
+            if (baru) ...[
+              TextField(
+                controller: _nama,
+                decoration: const InputDecoration(labelText: 'Nama'),
+              ),
+              TextField(
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Email'),
+              ),
+              TextField(
+                controller: _password,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Password (minimal 8 karakter)',
+                ),
+              ),
+            ],
             for (final i in _isian)
               TextField(
                 controller: _teks[i.kunci],
@@ -216,15 +365,15 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
               title: const Text('Saya setuju syarat dan ketentuan'),
               onChanged: (v) => setState(() => _setuju = v ?? false),
             ),
-            FilledButton(onPressed: _kirim, child: const Text('Kirim')),
-            if (alasan != null) ...[
-              const SizedBox(height: 12),
+            if (_error case final pesan?)
               Text(
-                alasan.isEmpty
-                    ? 'Isian lengkap (contoh). Hasil asli dinilai server.'
-                    : 'Ditolak:\n- ${alasan.join('\n- ')}',
+                pesan,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
-            ],
+            FilledButton(
+              onPressed: _mengirim ? null : _kirim,
+              child: Text(_mengirim ? 'Mengirim...' : 'Kirim'),
+            ),
           ],
         ),
       ),

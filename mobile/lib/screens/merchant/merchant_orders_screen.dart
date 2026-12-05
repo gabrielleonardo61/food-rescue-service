@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api_client.dart';
 import '../../core/format.dart';
 import '../../customer/pesanan.dart';
-import '../../merchant/toko.dart';
+import '../../widgets/muat_data.dart';
 
 class MerchantOrdersScreen extends StatefulWidget {
   const MerchantOrdersScreen({super.key});
@@ -21,28 +22,43 @@ class _MerchantOrdersScreenState extends State<MerchantOrdersScreen> {
     super.dispose();
   }
 
-  void _verifikasi() {
-    final berhasil = context.read<TokoContoh>().verifikasi(_kode.text);
-    if (berhasil) _kode.clear();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          berhasil ? 'Kode cocok.' : 'Kode tidak valid atau sudah dipakai.',
-        ),
-      ),
+  Future<void> _verifikasi(Future<void> Function() muatUlang) async {
+    final kode = _kode.text.trim().toUpperCase();
+    if (kode.isEmpty) return;
+    final api = context.read<ApiClient>();
+    final berhasil = await jalankanAksi(
+      context,
+      () => api.post('/merchant/pesanan/verifikasi', {'kode': kode}),
+      sukses: 'Kode cocok.',
     );
+    if (!berhasil || !mounted) return;
+    _kode.clear();
+    await muatUlang();
+  }
+
+  Future<void> _ubah(
+    int id,
+    String aksi,
+    Future<void> Function() muatUlang,
+  ) async {
+    final api = context.read<ApiClient>();
+    await jalankanAksi(
+      context,
+      () => api.post('/merchant/pesanan/$id/$aksi'),
+    );
+    await muatUlang();
   }
 
   @override
   Widget build(BuildContext context) {
-    final toko = context.watch<TokoContoh>();
+    final api = context.read<ApiClient>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Pesanan Masuk')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Text('Data contoh. Kode uji: PCK234 (ambil), DRV567 (driver).'),
+      body: MuatData<List<Pesanan>>(
+        ambil: () => ambilPesanan(api, '/merchant/pesanan'),
+        selang: const Duration(seconds: 10),
+        isi: (context, daftar, muatUlang) => [
           TextField(
             controller: _kode,
             textCapitalization: TextCapitalization.characters,
@@ -51,19 +67,21 @@ class _MerchantOrdersScreenState extends State<MerchantOrdersScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _verifikasi,
-            child: const Text('Verifikasi Kode'),
+          TombolAksi(
+            label: 'Verifikasi Kode',
+            aksi: () => _verifikasi(muatUlang),
           ),
           const SizedBox(height: 16),
-          for (final p in toko.pesanan) _kartu(toko, p),
+          if (daftar.isEmpty) const Text('Belum ada pesanan.'),
+          for (final p in daftar) _kartu(p, muatUlang),
         ],
       ),
     );
   }
 
   // Merchant tidak melihat kode.
-  Widget _kartu(TokoContoh toko, Pesanan p) => Card(
+  Widget _kartu(Pesanan p, Future<void> Function() muatUlang) => Card(
+    key: ValueKey(p.id),
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -73,19 +91,22 @@ class _MerchantOrdersScreenState extends State<MerchantOrdersScreen> {
             '${p.namaMenu} x${p.jumlah}',
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
+          if (p.namaCustomer != null) Text('Pemesan: ${p.namaCustomer}'),
           Text(p.diantar ? 'Diantar ke ${p.alamatAntar}' : 'Ambil sendiri'),
-          Text(rupiah(p.total)),
+          if (p.namaDriver != null) Text('Driver: ${p.namaDriver}'),
+          Text(rupiah(p.hargaKhusus * p.jumlah)),
           Text(p.labelStatus),
           if (p.status == 'pending')
             Row(
               children: [
-                FilledButton(
-                  onPressed: () => toko.konfirmasi(p.id),
-                  child: const Text('Konfirmasi'),
+                TombolAksi(
+                  label: 'Konfirmasi',
+                  aksi: () => _ubah(p.id, 'konfirmasi', muatUlang),
                 ),
-                TextButton(
-                  onPressed: () => toko.tolak(p.id),
-                  child: const Text('Tolak'),
+                TombolAksi(
+                  label: 'Tolak',
+                  utama: false,
+                  aksi: () => _ubah(p.id, 'tolak', muatUlang),
                 ),
               ],
             ),
