@@ -245,6 +245,63 @@ def test_lewati_pindah_ke_driver_berikutnya_dan_tidak_kembali(db):
         poin_service.lewati_tawaran(DRIVER_A, tawaran["id"], db)
 
 
+def test_driver_offline_tawarannya_langsung_pindah_tanpa_sanksi(db):
+    order = pesan_antar(db, BUDI)
+    tawaran = tawaran_untuk(DRIVER_A, db)
+    poin_service.driver_offline(DRIVER_A, db)
+
+    assert status_tawaran(db, tawaran["id"]) == "dilewati"
+    # Dibagikan saat itu juga, tanpa menunggu putaran penjadwal.
+    assert poin_service.get_tawaran(DRIVER_B, db)["order_id"] == order
+    assert lokasi_service.get_lokasi(DRIVER_A, db) is None
+    assert poin_service._poin(db, DRIVER_A) == 100
+
+    pesan_antar(db, SARI)  # driver A bebas, tetapi offline: tidak ditawari
+    assert tawaran_untuk(DRIVER_A, db) is None
+
+
+def test_driver_offline_tidak_menghapus_titik_toko(db):
+    poin_service.driver_offline(MERCHANT, db)
+    assert lokasi_service.get_lokasi(MERCHANT, db) is not None
+
+
+def test_driver_offline_saat_rute_dihitung_tidak_jadi_ditawari(db, monkeypatch):
+    pesan_antar(db, BUDI)
+    driver_b_offline(db)
+
+    def rute_sambil_offline(titik):
+        poin_service.driver_offline(DRIVER_A, db)
+        return RUTE
+
+    monkeypatch.setattr(lokasi_service, "hitung_rute", rute_sambil_offline)
+    assert tawaran_untuk(DRIVER_A, db) is None
+    assert db.execute("SELECT COUNT(*) FROM tawaran").fetchone()[0] == 0
+
+
+def test_tekan_keenam_dalam_10_menit_mengunci_online_offline_5_menit():
+    for _ in range(5):
+        assert poin_service.catat_ganti_status(DRIVER_A) is None
+    assert poin_service.catat_ganti_status(DRIVER_A) == 300  # tekan keenam berlaku
+    with pytest.raises(ValueError, match="dalam 5 menit"):
+        poin_service.catat_ganti_status(DRIVER_A)
+    assert poin_service.catat_ganti_status(DRIVER_B) is None  # driver lain tidak ikut
+
+    # 5 menit berlalu: tidak terkunci lagi dan hitungan mulai dari nol, karena tekan
+    # yang ditolak tidak dihitung.
+    poin_service._terkunci_sampai[DRIVER_A] -= 301
+    for _ in range(5):
+        assert poin_service.catat_ganti_status(DRIVER_A) is None
+    assert poin_service.catat_ganti_status(DRIVER_A) == 300
+
+
+def test_tekan_yang_lewat_10_menit_tidak_dihitung():
+    for _ in range(5):
+        poin_service.catat_ganti_status(DRIVER_A)
+    poin_service._ganti_status[DRIVER_A][0] -= 601  # tekan pertama lewat 10 menit
+    assert poin_service.catat_ganti_status(DRIVER_A) is None
+    assert poin_service.catat_ganti_status(DRIVER_A) == 300
+
+
 def test_tawaran_kedaluwarsa_setelah_30_detik(db):
     order = pesan_antar(db, BUDI)
     tawaran = tawaran_untuk(DRIVER_A, db)
@@ -730,7 +787,7 @@ def test_order_tanpa_driver_kejadian_untuk_customer_dan_merchant(db, terkirim):
             "order_id": order,
             "user_id": BUDI,
             "judul": "Pesanan dibatalkan",
-            "isi": "Sedang tidak ada driver, coba lagi beberapa saat kemudian.",
+            "isi": "Sedang tidak ada driver.",
         },
         {
             "jenis": "tanpa_driver",

@@ -22,6 +22,7 @@ def clear_data(conn: sqlite3.Connection) -> None:
         "perangkat",
         "tawaran",
         "riwayat_poin",
+        "riwayat_lokasi_toko",
         "lokasi_user",
         "orders",
         "listings",
@@ -167,13 +168,20 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
     cur = conn.cursor()
     sekarang = datetime.now()
     kemarin = teks(sekarang - timedelta(days=1))
+    toko = (-6.1754, 106.8272)  # Gambir
     cur.executemany(
         "INSERT INTO lokasi_user (user_id, lat, lng, waktu) VALUES (?, ?, ?, ?)",
         [
-            (users["merchant_id"], -6.1754, 106.8272, teks(sekarang)),  # Gambir
+            (users["merchant_id"], *toko, teks(sekarang)),
             (users["driver1_id"], -6.1865, 106.8230, kemarin),
             (users["driver2_id"], -6.1700, 106.8400, kemarin),
         ],
+    )
+    # Toko demo dianggap baru terdaftar: belum boleh pindah selama 180 hari.
+    cur.execute(
+        "INSERT INTO riwayat_lokasi_toko (merchant_id, lat, lng, alamat, waktu) "
+        "SELECT id, ?, ?, alamat, ? FROM users WHERE id = ?",
+        (*toko, teks(sekarang), users["merchant_id"]),
     )
 
     pesan_antar = (

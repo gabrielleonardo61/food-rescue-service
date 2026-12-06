@@ -89,6 +89,29 @@ def buat_listing(client):
     return respons.json()["id"]
 
 
+def pesan_antar(client, budi):
+    """Pesanan antar baru (pending) dari listing baru; kembalikan id-nya."""
+    respons = client.post(
+        "/pesanan",
+        headers=budi,
+        json={
+            "listing_id": buat_listing(client),
+            "jumlah": 1,
+            "metode": "antar",
+            "alamat_antar": "Jl. Mawar 2",
+            **LOKASI_CUSTOMER,
+        },
+    )
+    assert respons.status_code == 201, respons.text
+    return respons.json()["id"]
+
+
+def konfirmasi(client, toko, order_id):
+    """Merchant mengonfirmasi; pesanan antar langsung ditawarkan ke driver."""
+    respons = client.post(f"/merchant/pesanan/{order_id}/konfirmasi", headers=toko)
+    assert respons.status_code == 200, respons.text
+
+
 # --- login dan role ----------------------------------------------------------
 
 
@@ -317,18 +340,31 @@ def test_perangkat_simpan_dan_hapus(client):
 
 def test_tidak_ada_poin_di_respons_mana_pun(client):
     listing_id = buat_listing(client)
-    budi, toko = masuk(client, "budi@t.id"), masuk(client, "toko@t.id")
-    client.post("/pesanan", headers=budi, json={"listing_id": listing_id, "jumlah": 1})
-    teks = " ".join(
-        client.get(path, headers=h).text.lower()
-        for path, h in (
-            ("/pesanan", budi),
-            ("/listing", budi),
-            ("/merchant/pesanan", toko),
-            ("/merchant/listing", toko),
-        )
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
     )
-    assert "poin" not in teks
+    client.post("/pesanan", headers=budi, json={"listing_id": listing_id, "jumlah": 1})
+    konfirmasi(client, toko, pesan_antar(client, budi))
+
+    def isi(path, h, **params):
+        respons = client.get(path, headers=h, params=params)
+        # respons kosong atau null lolos pengecekan tanpa membuktikan apa pun
+        assert respons.status_code == 200 and respons.json(), path
+        return respons.text.lower()
+
+    teks = [
+        isi("/pesanan", budi),
+        isi("/listing", budi),
+        isi("/merchant/pesanan", toko),
+        isi("/merchant/listing", toko),
+        isi("/ongkir", budi, listing_id=listing_id, **LOKASI_CUSTOMER),
+        isi("/merchant/lokasi", toko),
+        isi("/driver/tawaran", dedi),
+    ]
+    tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
+    client.post(f"/driver/tawaran/{tawaran_id}/terima", headers=dedi)
+    teks += [isi("/driver/rute", dedi), isi("/driver/tugas", dedi)]
+    assert "poin" not in " ".join(teks)
 
 
 def test_register_hanya_untuk_customer(client):
@@ -342,3 +378,314 @@ def test_register_hanya_untuk_customer(client):
         },
     )
     assert respons.status_code == 422
+
+
+# --- endpoint Peran 2: tawaran, posisi, rute, ongkir, lokasi toko ------------
+
+
+def test_tawaran_kosong_200_null(client):
+    # 404 dibaca aplikasi sebagai "server belum punya endpoint tawaran"
+    respons = client.get("/driver/tawaran", headers=masuk(client, "dedi@t.id"))
+    assert respons.status_code == 200 and respons.json() is None
+
+
+def test_tawaran_hanya_membaca_tanpa_membagikan(client, monkeypatch):
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
+    )
+    order_id = pesan_antar(client, budi)
+    konfirmasi(client, toko, order_id)  # tawaran dibagikan ke Dedi di sini
+
+    dipanggil = []
+
+    def bagikan_dicatat(conn):
+        dipanggil.append(conn)
+        return []
+
+    monkeypatch.setattr(poin_service, "_bagikan_tawaran", bagikan_dicatat)
+    for _ in range(2):  # polling berulang
+        respons = client.get("/driver/tawaran", headers=dedi)
+        assert respons.status_code == 200
+    assert dipanggil == []
+
+    tawaran = respons.json()
+    assert tawaran["order_id"] == order_id
+    assert tawaran["pendapatan"] == 7200  # 90% dari ongkir 8000
+    assert tawaran["legs"] == RUTE["legs"]
+    assert tawaran["titik"]["customer"] == LOKASI_CUSTOMER
+    assert 0 < tawaran["sisa_detik"] <= tawaran["batas_detik"] == 30
+
+
+def test_lewati_tawaran_berpindah_ke_driver_lain(client):
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
+    )
+    order_id = pesan_antar(client, budi)
+    konfirmasi(client, toko, order_id)
+    tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
+
+    # driver kedua baru online setelah tawaran pertama jatuh ke Dedi
+    eko = auth_service.register("Eko", "eko@t.id", "rahasia123", "driver")
+    with transaction() as conn:
+        terima(conn, eko.id, "driver")
+    lokasi_service.simpan_lokasi(eko.id, -6.21, 106.81)
+    h_eko = masuk(client, "eko@t.id")
+
+    bukan_miliknya = client.post(f"/driver/tawaran/{tawaran_id}/lewati", headers=h_eko)
+    assert bukan_miliknya.status_code == 400
+    assert "tidak berlaku" in bukan_miliknya.json()["detail"]
+
+    lewati = client.post(f"/driver/tawaran/{tawaran_id}/lewati", headers=dedi)
+    assert lewati.status_code == 200
+    assert lewati.json() == {"message": "Tawaran dilewati."}
+    ulang = client.post(f"/driver/tawaran/{tawaran_id}/lewati", headers=dedi)
+    assert ulang.status_code == 400
+
+    assert client.get("/driver/tawaran", headers=dedi).json() is None
+    assert client.get("/driver/tawaran", headers=h_eko).json()["order_id"] == order_id
+
+
+def test_online_posisi_berkala_lalu_offline(client):
+    dedi = masuk(client, "dedi@t.id")
+    online = client.post(
+        "/driver/online", headers=dedi, json={"lat": -6.3, "lng": 106.9}
+    )
+    assert online.status_code == 200
+    assert online.json() == {"message": "Anda online.", "terkunci_detik": None}
+    lokasi = lokasi_service.get_lokasi(3)  # Dedi
+    assert (lokasi["lat"], lokasi["lng"]) == (-6.3, 106.9)
+
+    respons = client.put(
+        "/driver/posisi", headers=dedi, json={"lat": -6.31, "lng": 106.91}
+    )
+    assert respons.status_code == 200
+    lokasi = lokasi_service.get_lokasi(3)
+    assert (lokasi["lat"], lokasi["lng"]) == (-6.31, 106.91)
+    for salah in ({"lat": 91, "lng": 0}, {"lat": 0, "lng": -181}, {"lat": 0}):
+        assert client.put("/driver/posisi", headers=dedi, json=salah).status_code == 422
+        assert (
+            client.post("/driver/online", headers=dedi, json=salah).status_code == 422
+        )
+
+    offline = client.post("/driver/offline", headers=dedi)
+    assert offline.status_code == 200
+    assert offline.json() == {"message": "Anda offline.", "terkunci_detik": None}
+    assert lokasi_service.get_lokasi(3) is None
+    # Posisi berkala tidak bisa menyalakan lagi driver yang sudah offline.
+    ditolak = client.put(
+        "/driver/posisi", headers=dedi, json={"lat": -6.3, "lng": 106.9}
+    )
+    assert ditolak.status_code == 400 and "sedang offline" in ditolak.json()["detail"]
+    assert lokasi_service.get_lokasi(3) is None
+
+
+def test_tekan_keenam_mengunci_online_offline_5_menit(client):
+    dedi = masuk(client, "dedi@t.id")
+
+    def tekan(ke):  # bergantian Online, Offline, Online, ...
+        if ke % 2 == 0:
+            return client.post("/driver/online", headers=dedi, json=LOKASI_CUSTOMER)
+        return client.post("/driver/offline", headers=dedi)
+
+    kunci = [tekan(ke).json()["terkunci_detik"] for ke in range(6)]
+    assert kunci == [None, None, None, None, None, 300]  # tekan keenam tetap berlaku
+    ditolak = tekan(6)  # Online saat terkunci
+    assert ditolak.status_code == 429
+    assert "dalam 5 menit" in ditolak.json()["detail"]
+    assert lokasi_service.get_lokasi(3) is None  # tetap offline seperti tekan keenam
+
+
+def test_rute_mengikuti_status_tugas(client):
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
+    )
+    assert client.get("/driver/rute", headers=dedi).json() is None
+
+    order_id = pesan_antar(client, budi)
+    konfirmasi(client, toko, order_id)
+    tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
+    terima_tugas = client.post(f"/driver/tawaran/{tawaran_id}/terima", headers=dedi)
+    assert terima_tugas.status_code == 200
+    rute = client.get("/driver/rute", headers=dedi).json()
+    assert rute["status"] == "ke_merchant" and rute["legs"] == RUTE["legs"]
+    assert rute["tujuan"]["nama"] == "Toko"
+
+    kode = client.get("/driver/tugas", headers=dedi).json()["pickup_code"]
+    verifikasi = client.post(
+        "/merchant/pesanan/verifikasi", headers=toko, json={"kode": kode}
+    )
+    assert verifikasi.status_code == 200
+    rute = client.get("/driver/rute", headers=dedi).json()
+    assert rute["status"] == "ke_customer" and rute["legs"] == RUTE["legs"][1:]
+    assert rute["tujuan"] == {"nama": "Budi", "alamat": "Jl. Mawar 2"}
+
+    selesai = client.post(
+        f"/driver/tugas/{order_id}/selesai", headers=dedi, json=LOKASI_CUSTOMER
+    )
+    assert selesai.json() == {"status": "selesai"}
+    assert client.get("/driver/rute", headers=dedi).json() is None
+
+
+def test_ongkir_sebelum_memesan(client):
+    listing_id = buat_listing(client)
+    budi = masuk(client, "budi@t.id")
+
+    def ongkir(**params):
+        return client.get("/ongkir", headers=budi, params=params)
+
+    respons = ongkir(listing_id=listing_id, **LOKASI_CUSTOMER)
+    assert respons.status_code == 200
+    assert respons.json() == {"jarak_meter": 3000, "ongkir": 8000}
+
+    tidak_ada = ongkir(listing_id=999, **LOKASI_CUSTOMER)
+    assert (
+        tidak_ada.status_code == 400 and "tidak ditemukan" in tidak_ada.json()["detail"]
+    )
+
+    for salah in (
+        {"listing_id": listing_id, "lat": -6.25},  # lng tidak dikirim
+        {"listing_id": listing_id, "lat": 95, "lng": 106.82},
+        {"listing_id": listing_id, "lat": -6.25, "lng": 181},
+        {"lat": -6.25, "lng": 106.82},  # listing_id tidak dikirim
+    ):
+        assert ongkir(**salah).status_code == 422
+
+
+def google_menolak(titik):
+    raise ValueError("Gagal menghitung rute: API key not valid")
+
+
+def test_ongkir_gagal_dengan_pesan_untuk_customer(client, monkeypatch):
+    listing_id = buat_listing(client)
+    budi = masuk(client, "budi@t.id")
+    params = {"listing_id": listing_id, **LOKASI_CUSTOMER}
+
+    monkeypatch.setattr(lokasi_service, "hitung_rute", google_menolak)
+    gagal = client.get("/ongkir", headers=budi, params=params)
+    assert gagal.status_code == 503  # Google gagal: aplikasi mencoba lagi sendiri
+    assert gagal.json()["detail"] == "Ongkir belum bisa dihitung."
+    assert "API key" not in gagal.json()["detail"]  # error Google tidak bocor
+
+    with transaction() as conn:
+        conn.execute("DELETE FROM lokasi_user WHERE user_id = 1")  # toko tanpa titik
+    tanpa_titik = client.get("/ongkir", headers=budi, params=params)
+    assert tanpa_titik.status_code == 400
+    assert "belum mengatur lokasi" in tanpa_titik.json()["detail"]
+
+
+def test_cek_ongkir_10_kali_per_jam_tanpa_menghalangi_pesan(client, monkeypatch):
+    listing_id = buat_listing(client)
+    budi = masuk(client, "budi@t.id")
+    params = {"listing_id": listing_id, **LOKASI_CUSTOMER}
+
+    # Yang gagal tidak memakai jatah: listing tidak ada (400) dan Google gagal (503).
+    tidak_ada = {**params, "listing_id": 999}
+    assert client.get("/ongkir", headers=budi, params=tidak_ada).status_code == 400
+    with monkeypatch.context() as m:
+        m.setattr(lokasi_service, "hitung_rute", google_menolak)
+        assert client.get("/ongkir", headers=budi, params=params).status_code == 503
+
+    for _ in range(10):
+        assert client.get("/ongkir", headers=budi, params=params).status_code == 200
+
+    terlalu_sering = client.get("/ongkir", headers=budi, params=params)
+    assert terlalu_sering.status_code == 429
+    assert "Bisa cek lagi dalam 60 menit" in terlalu_sering.json()["detail"]
+
+    # Ongkir yang dihitung ulang saat memesan tidak memakai jatah cek ongkir.
+    pesan = client.post(
+        "/pesanan",
+        headers=budi,
+        json={
+            "listing_id": listing_id,
+            "jumlah": 1,
+            "metode": "antar",
+            "alamat_antar": "Jl. Mawar 2",
+            **LOKASI_CUSTOMER,
+        },
+    )
+    assert pesan.status_code == 201, pesan.text
+
+
+def test_lokasi_toko_dilihat_dan_dipindah_minimal_1_km(client):
+    toko = masuk(client, "toko@t.id")
+    assert client.get("/merchant/lokasi", headers=toko).json() == {
+        "alamat": None,  # akun fixture dibuat tanpa form pendaftaran
+        "lat": -6.20,
+        "lng": 106.80,
+        "bisa_pindah_mulai": None,  # belum ada riwayat: boleh langsung pindah
+    }
+
+    def pindah(**body):
+        return client.put("/merchant/lokasi", headers=toko, json=body)
+
+    dekat = pindah(lat=-6.205, lng=106.80, alamat="Jl. Dekat")  # sekitar 556 m
+    assert dekat.status_code == 400 and "minimal 1 km" in dekat.json()["detail"]
+    kosong = pindah(lat=-6.19, lng=106.80, alamat="  ")
+    assert kosong.status_code == 400 and "Alamat toko wajib" in kosong.json()["detail"]
+    assert pindah(lat=-6.19, lng=106.80).status_code == 422  # tanpa alamat
+    assert pindah(lat=-91, lng=106.80, alamat="Jl. X").status_code == 422
+
+    jauh = pindah(lat=-6.19, lng=106.80, alamat="Jl. Baru 9")  # sekitar 1,1 km
+    assert jauh.status_code == 200
+    mulai = (datetime.now().date() + timedelta(days=180)).isoformat()
+    assert client.get("/merchant/lokasi", headers=toko).json() == {
+        "alamat": "Jl. Baru 9",
+        "lat": -6.19,
+        "lng": 106.80,
+        "bisa_pindah_mulai": mulai,
+    }
+    lagi = pindah(lat=-6.17, lng=106.80, alamat="Jl. Lagi 1")
+    assert lagi.status_code == 400
+    assert (
+        lagi.json()["detail"] == f"Lokasi toko baru bisa dipindah lagi mulai {mulai}."
+    )
+
+
+def test_pindah_toko_ditolak_selama_pesanan_antar_berjalan(client):
+    budi, toko = masuk(client, "budi@t.id"), masuk(client, "toko@t.id")
+    pesan_antar(client, budi)  # pending: menunggu konfirmasi merchant
+    respons = client.put(
+        "/merchant/lokasi",
+        headers=toko,
+        json={"lat": -6.19, "lng": 106.80, "alamat": "Jl. Baru 9"},
+    )
+    assert respons.status_code == 400
+    assert "Selesaikan dulu pesanan antar" in respons.json()["detail"]
+
+
+def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
+    budi, toko, dedi, calon = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id", "calon@t.id")
+    )
+    ongkir = ("GET", "/ongkir", {"params": {"listing_id": 1, **LOKASI_CUSTOMER}})
+    untuk_driver = [
+        ("GET", "/driver/tawaran", {}),
+        ("POST", "/driver/tawaran/1/lewati", {}),
+        ("PUT", "/driver/posisi", {"json": LOKASI_CUSTOMER}),
+        ("POST", "/driver/online", {"json": LOKASI_CUSTOMER}),
+        ("POST", "/driver/offline", {}),
+        ("GET", "/driver/rute", {}),
+    ]
+    untuk_merchant = [
+        ("GET", "/merchant/lokasi", {}),
+        ("PUT", "/merchant/lokasi", {"json": {**LOKASI_CUSTOMER, "alamat": "Jl. X"}}),
+    ]
+
+    def kirim(h, method, path, kwargs):
+        return client.request(method, path, headers=h, **kwargs)
+
+    for h, endpoint in (
+        *((h, e) for h in (budi, toko) for e in untuk_driver),
+        *((h, e) for h in (budi, dedi) for e in untuk_merchant),
+        *((h, ongkir) for h in (toko, dedi)),
+    ):
+        assert kirim(h, *endpoint).status_code == 403, endpoint
+    for endpoint in (*untuk_driver, *untuk_merchant, ongkir):
+        assert kirim({}, *endpoint).status_code == 401, endpoint
+    for endpoint in untuk_driver:  # driver yang pendaftarannya belum diterima
+        respons = kirim(calon, *endpoint)
+        assert (
+            respons.status_code == 403 and "belum diterima" in respons.json()["detail"]
+        )
+    assert lokasi_service.get_lokasi(4) is None  # posisi Calon tidak tersimpan

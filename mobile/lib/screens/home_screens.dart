@@ -125,10 +125,24 @@ class _MerchantDashboardScreenState
 
   List<Map<String, dynamic>> _activities = [];
 
+  late final ApiClient _api;
+
   @override
   void initState() {
     super.initState();
+    _api = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _loadDashboard();
+  }
+
+  // Dashboard gagal dimuat karena server terputus: muat lagi begitu tersambung.
+  void _sambungan() {
+    if (!_api.terputus.value && _errorMessage != null) _loadDashboard();
+  }
+
+  @override
+  void dispose() {
+    _api.terputus.removeListener(_sambungan);
+    super.dispose();
   }
 
   Future<void> _loadDashboard() async {
@@ -480,11 +494,6 @@ class _MerchantDashboardScreenState
                         Text(
                           _errorMessage!,
                           textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: _loadDashboard,
-                          child: const Text('Coba Lagi'),
                         ),
                       ],
                     ),

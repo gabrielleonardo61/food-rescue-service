@@ -115,7 +115,7 @@ def create_order(
     """Buat order pending dan kurangi stok dalam satu transaksi.
 
     Untuk metode "antar", ongkir dihitung dari jarak jalan toko ke lat/lng. Jika
-    Google gagal, pesanan antar ditolak dengan pesan "coba lagi" (ambil tetap bisa).
+    Google gagal, pesanan antar ditolak dengan OngkirGagal (ambil tetap bisa).
     """
     if jumlah < 1:
         raise ValueError("Jumlah minimal 1.")
@@ -132,7 +132,8 @@ def create_order(
         if not (-90 <= lat <= 90 and -180 <= lng <= 180):
             raise ValueError("Lokasi antar tidak valid.")
         # Google dipanggil di luar transaksi supaya database tidak terkunci.
-        ongkir = ongkir_service.perkiraan_ongkir(listing_id, lat, lng)["ongkir"]
+        perkiraan = ongkir_service.perkiraan_ongkir(listing_id, lat, lng)
+        ongkir = perkiraan["ongkir"]
     else:
         alamat_antar = lat = lng = None
 
@@ -158,6 +159,20 @@ def create_order(
         )
         if cursor.rowcount == 0:
             raise ValueError("Stok tidak cukup atau listing sudah tidak tersedia.")
+
+        if metode == "antar":
+            # UPDATE di atas sudah memegang kunci tulis, jadi toko tidak bisa pindah
+            # sampai pesanan ini tersimpan; tinggal pastikan belum pindah sejak
+            # ongkir dihitung.
+            toko = conn.execute(
+                """SELECT lm.lat, lm.lng FROM listings l
+                   JOIN food_items fi ON fi.id = l.food_item_id
+                   JOIN lokasi_user lm ON lm.user_id = fi.merchant_id
+                   WHERE l.id = ?""",
+                (listing_id,),
+            ).fetchone()
+            if toko is None or tuple(toko) != perkiraan["toko"]:
+                raise ValueError("Lokasi toko baru saja berubah, cek ongkir lagi.")
 
         cursor = conn.execute(
             """INSERT INTO orders (listing_id, customer_id, jumlah, waktu_pesan,

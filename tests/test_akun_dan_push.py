@@ -13,6 +13,7 @@ from models.user import User
 from services import (
     akun_service,
     auth_service,
+    lokasi_service,
     notifikasi_service,
     pendaftaran_service,
     perangkat_service,
@@ -136,8 +137,34 @@ def test_daftar_merchant_diterima_mengisi_alamat_dan_lokasi(db, periode_buka):
         user = conn.execute("SELECT * FROM users WHERE id = ?", (hasil["user_id"],))
         assert user.fetchone()["alamat"] == "Jl. Melati 3"
         lokasi = conn.execute("SELECT lat, lng FROM lokasi_user").fetchone()
+        awal = conn.execute(
+            "SELECT merchant_id, lat, lng, alamat FROM riwayat_lokasi_toko"
+        ).fetchall()
     assert (lokasi["lat"], lokasi["lng"]) == (-6.2, 106.8)
+    # titik pendaftaran = awal hitungan 180 hari sebelum toko boleh pindah
+    assert [tuple(r) for r in awal] == [(hasil["user_id"], -6.2, 106.8, "Jl. Melati 3")]
+    assert lokasi_service.bisa_pindah_mulai(hasil["user_id"]) is not None
     assert pendaftaran_service.status_akun(hasil["user_id"]) == "aktif"
+
+
+def test_gagal_setelah_titik_toko_dicatat_membatalkan_akun(
+    db, periode_buka, monkeypatch
+):
+    asli = lokasi_service.tetapkan_toko
+
+    def catat_lalu_gagal(*args, **kwargs):
+        asli(*args, **kwargs)
+        raise RuntimeError("gagal setelah mencatat")
+
+    monkeypatch.setattr(lokasi_service, "tetapkan_toko", catat_lalu_gagal)
+    with pytest.raises(RuntimeError, match="gagal setelah mencatat"):
+        akun_service.daftar_mitra(
+            "Bu Ani", "ani@x.id", "rahasia123", "merchant", form_merchant()
+        )
+    assert jumlah_user() == 0
+    with transaction() as conn:
+        sisa = conn.execute("SELECT COUNT(*) AS n FROM riwayat_lokasi_toko")
+        assert sisa.fetchone()["n"] == 0
 
 
 def test_daftar_driver_ditolak_tetap_punya_akun_dan_alasan(db, periode_buka):
