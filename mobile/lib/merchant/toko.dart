@@ -1,7 +1,4 @@
-import 'package:flutter/foundation.dart';
-
 import '../core/api_client.dart';
-import '../core/lokasi.dart';
 import '../customer/pesanan.dart';
 
 class ListingToko {
@@ -34,13 +31,3 @@ class ListingToko {
 Future<List<ListingToko>> ambilListingToko(ApiClient api) async => daftarDari(
   await api.get('/merchant/listing'),
 ).map(ListingToko.fromJson).toList();
-
-/// Lokasi toko di memori sampai endpoint lokasi tersedia.
-class TokoContoh extends ChangeNotifier {
-  Titik? lokasi;
-
-  void aturLokasi(Titik titik) {
-    lokasi = titik;
-    notifyListeners();
-  }
-}

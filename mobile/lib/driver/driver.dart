@@ -23,16 +23,6 @@ class Tawaran {
 
   factory Tawaran.fromJson(Map<String, dynamic> json) {
     final legs = daftarDari(json['legs']);
-    final titik = json['titik'] as Map;
-    Titik baca(String kunci, String nama) {
-      final t = titik[kunci] as Map;
-      return Titik(
-        nama,
-        (t['lat'] as num).toDouble(),
-        (t['lng'] as num).toDouble(),
-      );
-    }
-
     return Tawaran(
       id: json['id'] as int,
       sisaDetik: json['sisa_detik'] as int,
@@ -51,8 +41,8 @@ class Tawaran {
               '${menit(legs[i]['durasi_detik'] as int)}',
       ],
       polylines: [for (final l in legs) l['polyline'] as String? ?? ''],
-      merchant: baca('merchant', 'Merchant'),
-      customer: baca('customer', 'Customer'),
+      merchant: _titik(json, 'merchant', 'Merchant'),
+      customer: _titik(json, 'customer', 'Customer'),
     );
   }
 
@@ -70,6 +60,65 @@ class Tawaran {
   final List<String> polylines;
   final Titik merchant;
   final Titik customer;
+}
+
+/// Titik `json['titik'][kunci]` dari server ({lat, lng}).
+Titik _titik(Map<String, dynamic> json, String kunci, String nama) {
+  final t = (json['titik'] as Map)[kunci] as Map;
+  return Titik(
+    nama,
+    (t['lat'] as num).toDouble(),
+    (t['lng'] as num).toDouble(),
+  );
+}
+
+/// Isi poin_service.get_rute_tugas: rute tugas yang sedang dibawa.
+class RuteTugas {
+  const RuteTugas({
+    required this.polylines,
+    required this.merchant,
+    required this.customer,
+  });
+
+  // Menuju customer, server sudah membuang ruas ke merchant dari legs.
+  factory RuteTugas.fromJson(Map<String, dynamic> json) => RuteTugas(
+    polylines: [
+      for (final l in daftarDari(json['legs'])) l['polyline'] as String? ?? '',
+    ],
+    merchant: _titik(json, 'merchant', 'Merchant'),
+    customer: _titik(json, 'customer', 'Customer'),
+  );
+
+  final List<String> polylines;
+  final Titik merchant;
+  final Titik customer;
+}
+
+Future<RuteTugas?> ambilRute(ApiClient api) async {
+  final data = await api.get('/driver/rute');
+  return data == null
+      ? null
+      : RuteTugas.fromJson(Map<String, dynamic>.from(data as Map));
+}
+
+/// Server menganggap driver online 2 menit sejak posisi terakhir diterima.
+Future<void> kirimPosisi(ApiClient api, Titik titik) async {
+  await api.put('/driver/posisi', {'lat': titik.lat, 'lng': titik.lng});
+}
+
+/// Tombol Online dan Offline. Hasilnya lama tombol terkunci (detik) jika tekan ini
+/// yang keenam dalam 10 menit, selain itu null.
+Future<int?> kirimOnline(ApiClient api, Titik titik) async {
+  final data = await api.post('/driver/online', {
+    'lat': titik.lat,
+    'lng': titik.lng,
+  });
+  return (data as Map)['terkunci_detik'] as int?;
+}
+
+Future<int?> kirimOffline(ApiClient api) async {
+  final data = await api.post('/driver/offline');
+  return (data as Map)['terkunci_detik'] as int?;
 }
 
 String kilometer(int meter) =>

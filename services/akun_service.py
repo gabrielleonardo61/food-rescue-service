@@ -15,13 +15,11 @@ def ajukan(user_id: int, form: dict) -> dict:
             role = conn.execute(
                 "SELECT role FROM users WHERE id = ?", (user_id,)
             ).fetchone()["role"]
-            if role == "merchant":
-                conn.execute(
-                    "UPDATE users SET alamat = ? WHERE id = ?",
-                    (form["alamat"].strip(), user_id),
-                )
         if role == "merchant":
-            lokasi_service.simpan_lokasi(user_id, form["lat"], form["lng"])
+            # Juga awal hitungan 180 hari sebelum toko boleh pindah.
+            lokasi_service.tetapkan_toko(
+                user_id, form["lat"], form["lng"], form["alamat"]
+            )
     return hasil
 
 
@@ -47,6 +45,9 @@ def daftar_mitra(nama: str, email: str, password: str, role: str, form: dict) ->
         with transaction() as conn:
             conn.execute("DELETE FROM pendaftaran WHERE user_id = ?", (user.id,))
             conn.execute("DELETE FROM lokasi_user WHERE user_id = ?", (user.id,))
+            conn.execute(
+                "DELETE FROM riwayat_lokasi_toko WHERE merchant_id = ?", (user.id,)
+            )
             conn.execute("DELETE FROM users WHERE id = ?", (user.id,))
         raise
     return {"user_id": user.id, **hasil}

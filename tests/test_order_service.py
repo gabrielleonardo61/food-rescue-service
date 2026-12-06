@@ -257,7 +257,7 @@ def test_antar_ditolak_jika_google_gagal_tapi_ambil_tetap_bisa(data, monkeypatch
         raise RuntimeError("tanpa key")
 
     monkeypatch.setattr(lokasi_service, "hitung_rute", gagal)
-    with pytest.raises(ValueError, match="coba lagi"):
+    with pytest.raises(ValueError, match="Ongkir belum bisa dihitung"):
         pesan_antar(customer, listing_id)
     assert stok() == 3
     assert order_service.create_order(customer.id, listing_id, 1)
@@ -282,6 +282,49 @@ def test_toko_tanpa_lokasi_menolak_antar(data):
         conn.execute("DELETE FROM lokasi_user WHERE user_id = 1")
     with pytest.raises(ValueError, match="lokasi"):
         pesan_antar(customer, listing_id)
+
+
+def test_toko_pindah_saat_ongkir_dihitung_pesanan_ditolak(data, monkeypatch):
+    merchant, customer, _, listing_id = data
+    toko_dipakai = []
+
+    def rute_sambil_toko_pindah(titik):
+        toko_dipakai.append(titik[0])
+        if len(toko_dipakai) == 1:  # toko pindah sebelum pesanan sempat tersimpan
+            lokasi_service.pindah_toko(merchant.id, -6.19, 106.80, "Jl. Baru")
+        return RUTE
+
+    monkeypatch.setattr(lokasi_service, "hitung_rute", rute_sambil_toko_pindah)
+    with pytest.raises(ValueError, match="Lokasi toko baru saja berubah"):
+        pesan_antar(customer, listing_id)
+    assert stok() == 3
+    assert baca("SELECT COUNT(*) AS n FROM orders")["n"] == 0
+
+    order_id = pesan_antar(customer, listing_id)  # pesan ulang: ongkir dari titik baru
+    assert toko_dipakai == [TOKO, (-6.19, 106.80)]
+    assert status(order_id) == "pending"
+
+
+def test_pindah_toko_memegang_kunci_tulis_selama_pengecekan(data, monkeypatch):
+    merchant = data[0]
+    jarak_asli = lokasi_service.jarak_garis_lurus
+    hasil = []
+
+    def jarak_sambil_coba_menulis(a, b):
+        # penulis lain (misalnya create_order) harus menunggu pemindahan selesai
+        lain = sqlite3.connect(connection.DB_PATH, timeout=0)
+        try:
+            lain.execute("BEGIN IMMEDIATE")
+            hasil.append("bisa menulis")
+        except sqlite3.OperationalError as error:
+            hasil.append(str(error))
+        finally:
+            lain.close()
+        return jarak_asli(a, b)
+
+    monkeypatch.setattr(lokasi_service, "jarak_garis_lurus", jarak_sambil_coba_menulis)
+    lokasi_service.pindah_toko(merchant.id, -6.19, 106.80, "Jl. Baru")
+    assert hasil == ["database is locked"]
 
 
 def test_konfirmasi_antar_membagikan_tawaran(data):

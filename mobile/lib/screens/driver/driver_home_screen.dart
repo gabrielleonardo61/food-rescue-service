@@ -14,8 +14,21 @@ import '../../driver/driver.dart';
 import '../../widgets/muat_data.dart';
 import '../../widgets/peta.dart';
 
+/// Jam:menit dibulatkan ke atas, supaya tombol sudah aktif lagi pada jam itu.
+@visibleForTesting
+String jamBuka(DateTime t) {
+  final b = t.second == 0 && t.millisecond == 0 && t.microsecond == 0
+      ? t
+      : t.add(const Duration(minutes: 1));
+  return '${b.hour.toString().padLeft(2, '0')}:'
+      '${b.minute.toString().padLeft(2, '0')}';
+}
+
 class DriverHomeScreen extends StatefulWidget {
-  const DriverHomeScreen({super.key});
+  const DriverHomeScreen({super.key, this.bacaPosisi = posisiSaya});
+
+  /// GPS perangkat; diganti di test.
+  final Future<Titik> Function() bacaPosisi;
 
   @override
   State<DriverHomeScreen> createState() => _DriverHomeScreenState();
@@ -28,10 +41,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Timer? _gps;
   Timer? _hitungMundur;
   Pesanan? _tugas;
+  RuteTugas? _rute;
+  String? _kunciRute; // id:status tugas pemilik _rute
   Tawaran? _tawaran;
   int _sisaDetik = 0;
   Titik? _posisi;
   bool _online = false;
+  DateTime? _bukaKunci; // tombol Online/Offline terkunci server sampai jam ini
+  Timer? _kunci;
+  Future<Titik?>? _kirimanBerkala; // kiriman posisi 30 detik yang terakhir
   bool _sibuk = false;
   bool _memuat = false;
   // Menjadi false jika server belum punya endpoint tawaran.
@@ -42,17 +60,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _api.terputus.addListener(_sambungan);
     _muat();
     _polling = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_online || _tugas != null) _muat();
     });
   }
 
+  // Tersambung lagi: muat ulang, supaya hasil aksi yang tadi gagal juga terlihat.
+  void _sambungan() {
+    if (!_api.terputus.value) _muat();
+  }
+
   @override
   void dispose() {
+    _api.terputus.removeListener(_sambungan);
     _polling?.cancel();
     _gps?.cancel();
     _hitungMundur?.cancel();
+    _kunci?.cancel();
     super.dispose();
   }
 
@@ -62,12 +88,26 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     try {
       final tugas = await ambilTugas(_api);
       if (!mounted) return;
+      // Bukan status saja: tugas baru bisa diterima dalam satu putaran polling.
+      final kunci = tugas == null ? null : '${tugas.id}:${tugas.status}';
       setState(() {
         _tugas = tugas;
         _error = null;
+        if (kunci != _kunciRute) {
+          _rute = null;
+          _kunciRute = null;
+        }
       });
       if (tugas != null) {
         _tutupTawaran();
+        if (_kunciRute == null) {
+          final rute = await ambilRute(_api);
+          if (!mounted) return;
+          setState(() {
+            _rute = rute;
+            _kunciRute = kunci;
+          });
+        }
       } else if (_online && _tawaran == null && _tawaranTersedia) {
         await _muatTawaran();
       }
@@ -129,7 +169,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<Titik?> _bacaPosisi() async {
     final pesan = ScaffoldMessenger.of(context);
     try {
-      final titik = await posisiSaya();
+      final titik = await widget.bacaPosisi();
       if (mounted) setState(() => _posisi = titik);
       return titik;
     } on LokasiException catch (e) {
@@ -138,24 +178,71 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }
   }
 
-  Future<void> _aturOnline(bool nilai) async {
-    _gps?.cancel();
-    if (!nilai) {
-      setState(() => _online = false);
-      _tutupTawaran();
-      return;
-    }
-    setState(() => _sibuk = true);
+  /// Baca GPS lalu kirim ke server; null jika salah satunya gagal.
+  Future<Titik?> _kirimPosisi() async {
     final titik = await _bacaPosisi();
+    if (titik == null || !mounted) return null;
+    final terkirim = await jalankanAksi(
+      context,
+      () => kirimPosisi(_api, titik),
+    );
+    return terkirim ? titik : null;
+  }
+
+  /// Tombol Online/Offline langsung dikirim ke server. Tekan keenam dalam 10 menit
+  /// membuat server mengunci tombol 5 menit; selama itu tombol nonaktif.
+  Future<void> _aturOnline(bool nilai) async {
+    setState(() => _sibuk = true);
+    final kunci = await (nilai ? _kirimOnline() : _kirimOffline());
     if (!mounted) return;
     setState(() {
       _sibuk = false;
-      _online = titik != null;
+      if (kunci != null) {
+        _bukaKunci = DateTime.now().add(Duration(seconds: kunci));
+      }
     });
-    if (titik == null) return;
-    // Posisi dikirim ke server di sini setelah endpoint lokasi tersedia.
-    _gps = Timer.periodic(const Duration(seconds: 30), (_) => _bacaPosisi());
+    if (kunci == null) return;
+    _kunci?.cancel();
+    _kunci = Timer(Duration(seconds: kunci), () {
+      if (mounted) setState(() => _bukaKunci = null);
+    });
+  }
+
+  /// Lama kunci tombol (detik) dari server, atau null.
+  Future<int?> _kirimOnline() async {
+    final titik = await _bacaPosisi();
+    if (titik == null || !mounted) return null;
+    int? kunci;
+    final berhasil = await jalankanAksi(context, () async {
+      kunci = await kirimOnline(_api, titik);
+    });
+    if (!berhasil || !mounted) return null;
+    setState(() => _online = true);
+    _gps?.cancel();
+    _gps = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _kirimanBerkala = _kirimPosisi(),
+    );
     await _muat();
+    return kunci;
+  }
+
+  /// Lama kunci tombol (detik) dari server, atau null.
+  Future<int?> _kirimOffline() async {
+    _tutupTawaran();
+    _gps?.cancel();
+    // Kiriman posisi yang sedang berjalan diselesaikan dulu: posisi yang tiba
+    // setelah offline ditolak server.
+    await _kirimanBerkala;
+    if (!mounted) return null;
+    int? kunci;
+    await jalankanAksi(context, () async {
+      kunci = await kirimOffline(_api);
+    });
+    // Gagal pun dianggap offline: tanpa posisi baru, server menganggapnya offline
+    // paling lambat 2 menit lagi.
+    if (mounted) setState(() => _online = false);
+    return kunci;
   }
 
   Future<void> _tandaiTerkirim(Pesanan tugas) async {
@@ -253,22 +340,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             Text('Halo, $nama'),
             SwitchListTile(
               title: Text(_online ? 'Online' : 'Offline'),
-              subtitle: posisi == null
+              subtitle: _bukaKunci != null
+                  ? Text(
+                      'Status bisa diubah lagi pukul ${jamBuka(_bukaKunci!)}.',
+                    )
+                  : posisi == null
                   ? null
                   : Text(
                       'Posisi ${posisi.lat.toStringAsFixed(5)}, '
                       '${posisi.lng.toStringAsFixed(5)}',
                     ),
               value: _online,
-              onChanged: _sibuk ? null : _aturOnline,
+              onChanged: _sibuk || _bukaKunci != null ? null : _aturOnline,
             ),
-            if (_error case final pesan?) ...[
+            if (_error case final pesan?)
               Text(
                 pesan,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
-              TextButton(onPressed: _muat, child: const Text('Coba Lagi')),
-            ],
             if (!_tawaranTersedia)
               const Text('Tawaran order menunggu endpoint di server.'),
             if (tugas == null && tawaran == null) ...[
@@ -302,7 +391,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     Text('Antar ke: ${t.alamatAntar}'),
     Text('Pendapatan: ${rupiah(t.pendapatan)}'),
     ...t.ruas.map(Text.new),
-    PetaRute(polylines: t.polylines, titik: [t.merchant, t.customer]),
+    // Kunci: tanpa ini peta dibuat ulang (berkedip) tiap ada baris di atasnya
+    // yang muncul atau hilang, misalnya pesan error saat polling gagal.
+    PetaRute(
+      key: ValueKey('tawaran ${t.id}'),
+      polylines: t.polylines,
+      titik: [t.merchant, t.customer],
+    ),
     TombolAksi(label: 'Terima', aksi: () => _jawabTawaran(t, 'terima')),
     TombolAksi(
       label: 'Lewati',
@@ -313,8 +408,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   List<Widget> _kartuTugas(Pesanan t) {
     final keMerchant = t.status == 'ditugaskan';
-    final lat = t.latAntar;
-    final lng = t.lngAntar;
+    final rute = _rute;
     return [
       const SizedBox(height: 12),
       Text(keMerchant ? 'Menuju merchant' : 'Menuju customer'),
@@ -325,8 +419,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       Text('Merchant: ${t.namaMerchant}, ${t.alamatMerchant ?? '-'}'),
       Text('Customer: ${t.namaCustomer ?? '-'}'),
       Text('Antar ke: ${t.alamatAntar ?? '-'}'),
-      if (!keMerchant && lat != null && lng != null)
-        PetaRute(polylines: const [], titik: [Titik('Customer', lat, lng)]),
+      if (rute != null)
+        PetaRute(
+          key: ValueKey('rute $_kunciRute'), // sama seperti peta tawaran
+          polylines: rute.polylines,
+          titik: [rute.merchant, rute.customer],
+        ),
       if (keMerchant)
         Text(
           'Tunjukkan kode ke merchant: ${t.pickupCode ?? '-'}',
