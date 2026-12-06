@@ -178,16 +178,41 @@ def status_akun(user_id: int, conn=None) -> str:
     return status or "belum_mendaftar"
 
 
+def pengajuan_terakhir(user_id: int, conn=None) -> dict | None:
+    """Pengajuan terakhir user: status, alasan (list), kuartal; None jika belum pernah
+    mengajukan. Isi form tidak ikut karena berisi data pribadi."""
+    own_conn = conn is None
+    conn = conn or get_connection()
+    try:
+        row = conn.execute(
+            "SELECT p.status, p.alasan, p.kuartal FROM pendaftaran p "
+            f"WHERE p.user_id = ? {_URUT_TERAKHIR}",
+            (user_id,),
+        ).fetchone()
+    finally:
+        if own_conn:
+            conn.close()
+    if row is None:
+        return None
+    status, alasan, kuartal = row
+    return {"status": status, "alasan": json.loads(alasan), "kuartal": kuartal}
+
+
+# Pengajuan terakhir = id terbesar; dipakai status_terakhir_sql dan pengajuan_terakhir.
+_URUT_TERAKHIR = "ORDER BY p.id DESC LIMIT 1"
+
+
 def status_terakhir_sql(kolom_user: str) -> str:
     """Ekspresi SQL status pengajuan terakhir user (NULL jika belum mendaftar).
 
-    Satu-satunya tempat aturan ini; dipakai juga poin_service (driver yang boleh
-    ditawari) dan beranda_service (merchant yang listingnya tampil). kolom_user
-    selalu nama kolom dari kode kita, bukan input pengguna.
+    Satu-satunya tempat aturan ini (bersama pengajuan_terakhir, lewat _URUT_TERAKHIR);
+    dipakai juga poin_service (driver yang boleh ditawari) dan beranda_service
+    (merchant yang listingnya tampil). kolom_user selalu nama kolom dari kode kita,
+    bukan input pengguna.
     """
     return (
         f"(SELECT p.status FROM pendaftaran p WHERE p.user_id = {kolom_user} "
-        "ORDER BY p.id DESC LIMIT 1)"
+        f"{_URUT_TERAKHIR})"
     )
 
 

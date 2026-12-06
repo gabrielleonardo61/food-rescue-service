@@ -4,7 +4,7 @@ Dilewati otomatis jika FastAPI/httpx belum terpasang (pip install -r requirement
 Lifespan sengaja tidak dijalankan: pembagian tawaran dipanggil langsung di test.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from api.main import app  # noqa: E402
 from database import connection  # noqa: E402
 from services import auth_service, lokasi_service, poin_service  # noqa: E402
+from services.daily_record_service import add_daily_record  # noqa: E402
 from services.db_utils import transaction  # noqa: E402
 from services.food_item_service import add_food_item  # noqa: E402
 
@@ -345,6 +346,7 @@ def test_tidak_ada_poin_di_respons_mana_pun(client):
     )
     client.post("/pesanan", headers=budi, json={"listing_id": listing_id, "jumlah": 1})
     konfirmasi(client, toko, pesan_antar(client, budi))
+    add_daily_record(1, 1, "2026-11-01", 10, 4)  # supaya analisis surplus tidak kosong
 
     def isi(path, h, **params):
         respons = client.get(path, headers=h, params=params)
@@ -359,6 +361,10 @@ def test_tidak_ada_poin_di_respons_mana_pun(client):
         isi("/merchant/listing", toko),
         isi("/ongkir", budi, listing_id=listing_id, **LOKASI_CUSTOMER),
         isi("/merchant/lokasi", toko),
+        isi("/merchant/surplus", toko),
+        isi("/beranda", budi, **LOKASI_CUSTOMER),
+        isi("/pendaftaran/status", dedi),
+        isi("/driver/statistik", dedi),
         isi("/driver/tawaran", dedi),
     ]
     tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
@@ -658,7 +664,10 @@ def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
     budi, toko, dedi, calon = (
         masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id", "calon@t.id")
     )
-    ongkir = ("GET", "/ongkir", {"params": {"listing_id": 1, **LOKASI_CUSTOMER}})
+    untuk_customer = [
+        ("GET", "/ongkir", {"params": {"listing_id": 1, **LOKASI_CUSTOMER}}),
+        ("GET", "/beranda", {}),
+    ]
     untuk_driver = [
         ("GET", "/driver/tawaran", {}),
         ("POST", "/driver/tawaran/1/lewati", {}),
@@ -666,10 +675,12 @@ def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
         ("POST", "/driver/online", {"json": LOKASI_CUSTOMER}),
         ("POST", "/driver/offline", {}),
         ("GET", "/driver/rute", {}),
+        ("GET", "/driver/statistik", {}),
     ]
     untuk_merchant = [
         ("GET", "/merchant/lokasi", {}),
         ("PUT", "/merchant/lokasi", {"json": {**LOKASI_CUSTOMER, "alamat": "Jl. X"}}),
+        ("GET", "/merchant/surplus", {}),
     ]
 
     def kirim(h, method, path, kwargs):
@@ -678,10 +689,10 @@ def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
     for h, endpoint in (
         *((h, e) for h in (budi, toko) for e in untuk_driver),
         *((h, e) for h in (budi, dedi) for e in untuk_merchant),
-        *((h, ongkir) for h in (toko, dedi)),
+        *((h, e) for h in (toko, dedi) for e in untuk_customer),
     ):
         assert kirim(h, *endpoint).status_code == 403, endpoint
-    for endpoint in (*untuk_driver, *untuk_merchant, ongkir):
+    for endpoint in (*untuk_driver, *untuk_merchant, *untuk_customer):
         assert kirim({}, *endpoint).status_code == 401, endpoint
     for endpoint in untuk_driver:  # driver yang pendaftarannya belum diterima
         respons = kirim(calon, *endpoint)
@@ -689,3 +700,133 @@ def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
             respons.status_code == 403 and "belum diterima" in respons.json()["detail"]
         )
     assert lokasi_service.get_lokasi(4) is None  # posisi Calon tidak tersimpan
+
+
+# --- data Peran 2: statistik, beranda, analisis surplus, status pendaftaran --
+
+
+def test_statistik_driver_setelah_antar_selesai(client):
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
+    )
+    kosong = client.get("/driver/statistik", headers=dedi).json()
+    assert kosong["jumlah_pengantaran"] == 0 and kosong["riwayat"] == []
+
+    order_id = pesan_antar(client, budi)
+    konfirmasi(client, toko, order_id)
+    tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
+    client.post(f"/driver/tawaran/{tawaran_id}/terima", headers=dedi)
+    kode = client.get("/driver/tugas", headers=dedi).json()["pickup_code"]
+    client.post("/merchant/pesanan/verifikasi", headers=toko, json={"kode": kode})
+    client.post(f"/driver/tugas/{order_id}/selesai", headers=dedi, json=LOKASI_CUSTOMER)
+
+    isi = client.get("/driver/statistik", headers=dedi).json()
+    # Ongkir Rp8.000 (rute 3 km), bagian driver 90%.
+    assert isi["pendapatan"] == {
+        "hari_ini": 7200,
+        "minggu_ini": 7200,
+        "bulan_ini": 7200,
+    }
+    assert isi["jumlah_pengantaran"] == 1 and isi["total_km"] == 3.0
+    assert [(r["order_id"], r["status"], r["pendapatan"]) for r in isi["riwayat"]] == [
+        (order_id, "selesai", 7200)
+    ]
+
+
+def test_beranda_terdekat_hanya_dengan_lokasi_yang_tidak_disimpan(client):
+    listing_id = buat_listing(client)
+    budi = masuk(client, "budi@t.id")
+
+    tanpa = client.get("/beranda", headers=budi).json()
+    assert [x["listing_id"] for x in tanpa["segera_berakhir"]] == [listing_id]
+    assert tanpa["diskon_terbesar"][0]["diskon_persen"] == 50
+    assert tanpa["terdekat"] == [] and tanpa["untukmu"] == []
+
+    dengan = client.get("/beranda", headers=budi, params=LOKASI_CUSTOMER).json()
+    jarak = round(lokasi_service.jarak_garis_lurus((-6.25, 106.82), (-6.20, 106.80)))
+    assert [(x["listing_id"], x["jarak_meter"]) for x in dengan["terdekat"]] == [
+        (listing_id, jarak)
+    ]
+    assert lokasi_service.get_lokasi(2) is None  # posisi Budi tidak disimpan
+
+    client.post("/pesanan", headers=budi, json={"listing_id": listing_id, "jumlah": 1})
+    untukmu = client.get("/beranda", headers=budi).json()["untukmu"]
+    assert [x["listing_id"] for x in untukmu] == [listing_id]  # kategori Snack
+    salah = client.get("/beranda", headers=budi, params={"lat": 95, "lng": 0})
+    assert salah.status_code == 422
+
+
+def test_analisis_surplus_hanya_menu_milik_merchant(client):
+    toko = masuk(client, "toko@t.id")
+    assert client.get("/merchant/surplus", headers=toko).json() == []
+
+    kopi = add_food_item(1, "Kopi", "Minuman", 5000)
+    awal = date(2026, 11, 1)
+
+    def catat(merchant_id, menu_id, produksi, terjual):
+        for i, jual in enumerate(terjual):
+            tanggal = (awal + timedelta(days=i)).isoformat()
+            add_daily_record(merchant_id, menu_id, tanggal, produksi, jual)
+
+    catat(1, 1, 10, [8, 7, 10, 6, 9, 5, 8])  # surplus 17 dalam 7 hari
+    catat(1, kopi, 5, [5, 4, 3])  # surplus 3, baru 3 hari
+    lain = auth_service.register("Lain", "lain@t.id", "rahasia123", "merchant")
+    with transaction() as conn:
+        terima(conn, lain.id, "merchant")
+    catat(lain.id, add_food_item(lain.id, "Bakso", "Makanan", 15000), 50, [0])
+
+    assert client.get("/merchant/surplus", headers=toko).json() == [
+        {
+            "food_item_id": 1,
+            "nama_menu": "Roti",
+            "total_surplus": 17,
+            "rata_rata_surplus": 2.4,
+            "jumlah_hari_tercatat": 7,
+            # rata-rata terjual 53/7 x 1,1 = 8,33 -> 8
+            "rekomendasi_produksi": 8,
+        },
+        {
+            "food_item_id": kopi,
+            "nama_menu": "Kopi",
+            "total_surplus": 3,
+            "rata_rata_surplus": 1.0,
+            "jumlah_hari_tercatat": 3,
+            "rekomendasi_produksi": None,  # kurang dari 7 hari
+        },
+    ]
+
+
+def test_status_pendaftaran_alasan_tetap_ada_setelah_login_ulang(client):
+    calon = masuk(client, "calon@t.id")
+    assert client.get("/pendaftaran/status", headers=calon).json() == {
+        "status_akun": "belum_mendaftar",
+        "kuartal": None,
+        "alasan": [],
+    }
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO pendaftaran (user_id, role_diajukan, kuartal, data, status, "
+            "alasan, waktu) VALUES (4, 'driver', '2026-Q3', '{\"no_sim\": \"123\"}', "
+            "'ditolak', '[\"SIM sudah tidak berlaku.\"]', ?)",
+            (_waktu(),),
+        )
+    lagi = masuk(client, "calon@t.id")  # login ulang: alasan dibaca dari server
+    assert client.get("/pendaftaran/status", headers=lagi).json() == {
+        "status_akun": "ditolak",
+        "kuartal": "2026-Q3",
+        "alasan": ["SIM sudah tidak berlaku."],  # isi form tidak ikut
+    }
+    with transaction() as conn:
+        terima(conn, 4, "driver")  # pengajuan lebih baru (2026-Q4)
+    assert client.get("/pendaftaran/status", headers=lagi).json() == {
+        "status_akun": "aktif",
+        "kuartal": "2026-Q4",
+        "alasan": [],
+    }
+    budi = masuk(client, "budi@t.id")
+    assert client.get("/pendaftaran/status", headers=budi).json() == {
+        "status_akun": "aktif",
+        "kuartal": None,
+        "alasan": [],
+    }
+    assert client.get("/pendaftaran/status").status_code == 401
