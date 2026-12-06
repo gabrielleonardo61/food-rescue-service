@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import 'auth/auth_state.dart';
 import 'core/api_client.dart';
 import 'core/notifikasi.dart';
-import 'merchant/toko.dart';
 import 'router.dart';
 
 class FoodRescueApp extends StatefulWidget {
@@ -50,7 +49,6 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider<TokoContoh>(create: (_) => TokoContoh()),
         ChangeNotifierProvider<AuthState>.value(
           value: widget.auth,
         ),

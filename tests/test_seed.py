@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -93,7 +93,11 @@ def test_seed_berisi_akun_demo_dan_poin_sesuai_aturan(db_seed):
         "driver1@demo.com": 100,
         "driver2@demo.com": 85,
     }
-    assert lokasi_service.get_lokasi(user_id(db_seed, "merchant@demo.com"), db_seed)
+    merchant = user_id(db_seed, "merchant@demo.com")
+    assert lokasi_service.get_lokasi(merchant, db_seed)
+    # Toko demo dianggap baru terdaftar: belum boleh pindah selama 180 hari.
+    mulai = (date.today() + timedelta(days=180)).isoformat()
+    assert lokasi_service.bisa_pindah_mulai(merchant, db_seed) == mulai
 
 
 def test_seed_tidak_memanggil_google_sebelum_driver_online(db_seed, monkeypatch):
@@ -134,6 +138,7 @@ def test_seed_reset_bisa_diulang_setelah_ada_tawaran(db_seed, monkeypatch):
             "orders",
             "riwayat_poin",
             "lokasi_user",
+            "riwayat_lokasi_toko",
             "tawaran",
             "pendaftaran",
             "perangkat",
@@ -144,6 +149,7 @@ def test_seed_reset_bisa_diulang_setelah_ada_tawaran(db_seed, monkeypatch):
         "orders": 8,
         "riwayat_poin": 4,
         "lokasi_user": 3,
+        "riwayat_lokasi_toko": 1,
         "tawaran": 0,
         "pendaftaran": 4,
         "perangkat": 0,

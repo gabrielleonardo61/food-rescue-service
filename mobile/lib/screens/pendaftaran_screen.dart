@@ -164,16 +164,25 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
   HasilPendaftaran? _hasil;
   Session? _sesiBaru;
 
+  late final ApiClient _api;
+
   bool get _merchant => widget.role == 'merchant';
 
   @override
   void initState() {
     super.initState();
+    _api = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _muatPeriode();
+  }
+
+  // Periode belum termuat karena server terputus: muat lagi begitu tersambung.
+  void _sambungan() {
+    if (!_api.terputus.value && _periode == null) _muatPeriode();
   }
 
   @override
   void dispose() {
+    _api.terputus.removeListener(_sambungan);
     for (final c in [..._teks.values, _nama, _email, _password]) {
       c.dispose();
     }
@@ -278,13 +287,9 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            if (_error case final pesan?) ...[
-              Text(pesan),
-              TextButton(
-                onPressed: _muatPeriode,
-                child: const Text('Coba Lagi'),
-              ),
-            ] else if (periode == null)
+            if (_error case final pesan?)
+              Text(pesan)
+            else if (periode == null)
               const Center(child: CircularProgressIndicator())
             else
               Text(
@@ -366,7 +371,7 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
               onChanged: (v) => setState(() => _setuju = v ?? false),
             ),
             if (_error case final pesan?)
-              Text(
+              TeksError(
                 pesan,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),

@@ -1,6 +1,6 @@
 -- database/schema.sql
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 4;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
+PRAGMA user_version = 5;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -121,6 +121,19 @@ CREATE TABLE IF NOT EXISTS lokasi_user (
     lng REAL NOT NULL CHECK (lng BETWEEN -180 AND 180),
     waktu DATETIME NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Setiap penetapan titik toko: saat pendaftaran merchant diterima, lalu setiap pindah.
+-- Baris terakhir = awal hitungan 180 hari sebelum toko boleh pindah lagi
+-- (lokasi_user.waktu tidak bisa dipakai karena ikut berubah setiap titik disimpan).
+CREATE TABLE IF NOT EXISTS riwayat_lokasi_toko (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    merchant_id INTEGER NOT NULL,
+    lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
+    lng REAL NOT NULL CHECK (lng BETWEEN -180 AND 180),
+    alamat TEXT NOT NULL CHECK (trim(alamat) <> ''),
+    waktu DATETIME NOT NULL,
+    FOREIGN KEY (merchant_id) REFERENCES users(id)
 );
 
 -- Notifikasi order: satu order ditawarkan ke satu driver selama 30 detik.

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from api import auth, listing, pengguna, pesanan, role1
+from api import auth, listing, pengguna, pesanan, role1, role2
 from database.connection import init_db
 from services import notifikasi_service, order_service, poin_service
 
@@ -49,7 +49,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-for modul in (auth, pengguna, listing, pesanan, role1):
+for modul in (auth, pengguna, listing, pesanan, role1, role2):
     app.include_router(modul.router)
 
 
