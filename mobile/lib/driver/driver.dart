@@ -154,3 +154,79 @@ Future<Pesanan?> ambilTugas(ApiClient api) async {
       ? null
       : Pesanan.fromJson(Map<String, dynamic>.from(data as Map));
 }
+
+/// Isi statistik_service.get_statistik_driver (GET /driver/statistik). Tanpa poin.
+class StatistikDriver {
+  const StatistikDriver({
+    required this.pendapatanHariIni,
+    required this.pendapatanMingguIni,
+    required this.pendapatanBulanIni,
+    required this.jumlahPengantaran,
+    required this.totalKm,
+    required this.dampakKg,
+    required this.riwayat,
+  });
+
+  factory StatistikDriver.fromJson(Map<String, dynamic> json) {
+    final pendapatan = Map<String, dynamic>.from(json['pendapatan'] as Map);
+    return StatistikDriver(
+      pendapatanHariIni: pendapatan['hari_ini'] as int,
+      pendapatanMingguIni: pendapatan['minggu_ini'] as int,
+      pendapatanBulanIni: pendapatan['bulan_ini'] as int,
+      jumlahPengantaran: json['jumlah_pengantaran'] as int,
+      totalKm: (json['total_km'] as num).toDouble(),
+      dampakKg: (json['dampak_kg'] as num).toDouble(),
+      riwayat: daftarDari(json['riwayat']).map(RiwayatAntar.fromJson).toList(),
+    );
+  }
+
+  final int pendapatanHariIni;
+  final int pendapatanMingguIni;
+  final int pendapatanBulanIni;
+  final int jumlahPengantaran;
+  final double totalKm;
+  final double dampakKg;
+  final List<RiwayatAntar> riwayat;
+}
+
+class RiwayatAntar {
+  const RiwayatAntar({
+    required this.status,
+    required this.namaMenu,
+    required this.jumlah,
+    required this.namaMerchant,
+    required this.pendapatan,
+    this.waktu,
+  });
+
+  factory RiwayatAntar.fromJson(Map<String, dynamic> json) => RiwayatAntar(
+    status: json['status'] as String,
+    waktu: switch (json['waktu']) {
+      final String waktu => DateTime.parse(waktu),
+      _ => null,
+    },
+    namaMenu: json['nama_menu'] as String,
+    jumlah: json['jumlah'] as int,
+    namaMerchant: json['nama_merchant'] as String,
+    pendapatan: json['pendapatan'] as int,
+  );
+
+  final String status;
+  final DateTime? waktu;
+  final String namaMenu;
+  final int jumlah;
+  final String namaMerchant;
+  final int pendapatan; // 0 jika gagal terkirim atau batal
+
+  String get labelStatus => switch (status) {
+    'selesai' => 'Selesai',
+    'gagal_terkirim' => 'Gagal terkirim',
+    'dibatalkan' => 'Dibatalkan',
+    _ => status,
+  };
+}
+
+Future<StatistikDriver> ambilStatistik(ApiClient api) async =>
+    StatistikDriver.fromJson(
+      Map<String, dynamic>.from(await api.get('/driver/statistik') as Map),
+    );

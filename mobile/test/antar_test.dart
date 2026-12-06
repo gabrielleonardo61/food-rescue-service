@@ -32,7 +32,12 @@ ApiClient apiPalsu(Future<http.Response> Function(http.Request r) jawab) =>
       client: MockClient(jawab),
     );
 
-Future<void> pasang(WidgetTester tester, ApiClient api, Widget layar) async {
+Future<void> pasang(
+  WidgetTester tester,
+  ApiClient api,
+  Widget layar, {
+  AuthState? auth,
+}) async {
   final router = GoRouter(
     routes: [
       GoRoute(path: '/', builder: (_, _) => layar),
@@ -48,10 +53,12 @@ Future<void> pasang(WidgetTester tester, ApiClient api, Widget layar) async {
       providers: [
         Provider<ApiClient>.value(value: api),
         ChangeNotifierProvider(
-          create: (_) => AuthState(
-            repository: ApiAuthRepository(api),
-            storage: MemorySessionStorage(),
-          ),
+          create: (_) =>
+              auth ??
+              AuthState(
+                repository: ApiAuthRepository(api),
+                storage: MemorySessionStorage(),
+              ),
         ),
       ],
       child: MaterialApp.router(routerConfig: router),

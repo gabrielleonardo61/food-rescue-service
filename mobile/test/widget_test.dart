@@ -71,23 +71,45 @@ void main() {
     expect(redirectFor(AuthStatus.loggedOut, null, '/daftar'), isNull);
   });
 
-  test('listing dari server diurutkan menurut diskon', () {
-    Map<String, dynamic> listing(int id, int khusus) => {
-      'id': id,
-      'nama_menu': 'Menu $id',
+  test('diskon listing dari GET /listing dibulatkan ke bawah', () {
+    final listing = dariListing({
+      'id': 1,
+      'nama_menu': 'Menu 1',
       'nama_merchant': 'Warung',
-      'harga_normal': 10000,
-      'harga_khusus': khusus,
+      'harga_normal': 15000,
+      'harga_khusus': 10000,
       'stok': 1,
       'batas_waktu_pengambilan': '2026-12-05T20:00:00',
+    });
+    expect(listing.diskonPersen, 33); // 33,3%
+  });
+
+  test('beranda dari server terbaca per daftar', () {
+    Map<String, dynamic> listing(int id, {int? jarak}) => {
+      'listing_id': id,
+      'nama_menu': 'Menu $id',
+      'kategori': null,
+      'foto_url': null,
+      'merchant_id': 1,
+      'nama_merchant': 'Warung',
+      'harga_normal': 10000,
+      'harga_khusus': 4000,
+      'diskon_persen': 60,
+      'stok': 1,
+      'batas_waktu_pengambilan': '2026-12-05T20:00:00',
+      'jarak_meter': jarak,
     };
 
-    final semua = [
-      dariListing(listing(1, 8000)),
-      dariListing(listing(2, 4000)),
-      dariListing(listing(3, 10000)),
-    ];
-    expect(diskonTerbesar(semua).map((l) => l.listingId), [2, 1]);
+    final beranda = Beranda.fromJson({
+      'diskon_terbesar': [listing(2), listing(1)],
+      'segera_berakhir': [listing(1)],
+      'terdekat': [listing(3, jarak: 1200)],
+      'untukmu': <Object>[],
+    });
+    expect(beranda.diskonTerbesar.map((l) => l.listingId), [2, 1]);
+    expect(beranda.segeraBerakhir.single.jarakMeter, isNull);
+    expect(beranda.terdekat.single.jarakMeter, 1200);
+    expect(beranda.untukmu, isEmpty);
   });
 
   test('sesi yang ditolak server membuat aplikasi keluar', () async {

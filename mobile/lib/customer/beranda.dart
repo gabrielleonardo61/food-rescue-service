@@ -1,4 +1,5 @@
 import '../core/api_client.dart';
+import '../core/lokasi.dart';
 import 'pesanan.dart';
 
 /// Bentuk data mengikuti keluaran beranda_service.get_beranda di backend.
@@ -77,7 +78,21 @@ class Beranda {
   final List<ListingBeranda> untukmu;
 }
 
-/// Listing dari GET /listing, dipakai selama endpoint beranda belum ada.
+/// GET /beranda. Dengan [lokasi], daftar Terdekat ikut terisi; server hanya memakai
+/// posisi itu untuk menghitung jarak.
+Future<Beranda> ambilBeranda(ApiClient api, Titik? lokasi) async {
+  final path = Uri(
+    path: '/beranda',
+    queryParameters: lokasi == null
+        ? null
+        : {'lat': '${lokasi.lat}', 'lng': '${lokasi.lng}'},
+  ).toString();
+  return Beranda.fromJson(
+    Map<String, dynamic>.from(await api.get(path) as Map),
+  );
+}
+
+/// Listing dari GET /listing; layar Pesan mencari listing yang dipesan di sini.
 ListingBeranda dariListing(Map<String, dynamic> json) {
   final normal = json['harga_normal'] as int;
   final khusus = json['harga_khusus'] as int;
@@ -99,9 +114,3 @@ ListingBeranda dariListing(Map<String, dynamic> json) {
 
 Future<List<ListingBeranda>> ambilListing(ApiClient api) async =>
     daftarDari(await api.get('/listing')).map(dariListing).toList();
-
-List<ListingBeranda> diskonTerbesar(List<ListingBeranda> semua) =>
-    (semua.where((l) => l.diskonPersen > 0).toList()
-          ..sort((a, b) => b.diskonPersen - a.diskonPersen))
-        .take(10)
-        .toList();
