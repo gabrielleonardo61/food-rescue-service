@@ -7,6 +7,7 @@ import 'core/api_client.dart';
 import 'core/notifikasi.dart';
 import 'core/tema.dart';
 import 'router.dart';
+import 'widgets/intro_logo.dart';
 
 class FoodRescueApp extends StatefulWidget {
   const FoodRescueApp({
@@ -61,6 +62,7 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
         title: 'FoodRescue',
         theme: buatTema(),
         routerConfig: _router,
+        builder: (context, child) => IntroLogo(child: child!),
       ),
     );
   }
