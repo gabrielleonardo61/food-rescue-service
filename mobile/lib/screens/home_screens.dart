@@ -203,7 +203,6 @@ class _MerchantDashboardScreenState
     BuildContext context,
     String title,
     int value,
-    String unit,
     IconData icon,
   ) {
     return SizedBox(
@@ -228,13 +227,6 @@ class _MerchantDashboardScreenState
                 ),
               ),
               Text(title),
-              Text(
-                unit,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-              ),
             ],
           ),
         ),
@@ -340,28 +332,24 @@ class _MerchantDashboardScreenState
               context,
               'Menu Aktif',
               _menuAktif,
-              'menu',
               Icons.restaurant_menu,
             ),
             _buildSummaryCard(
               context,
               'Produksi',
               _totalProduksi,
-              'porsi',
               Icons.restaurant,
             ),
             _buildSummaryCard(
               context,
               'Terjual',
               _totalTerjual,
-              'porsi',
               Icons.shopping_bag,
             ),
             _buildSummaryCard(
               context,
               'Surplus',
               _totalSurplus,
-              'porsi',
               Icons.inventory_2,
             ),
           ],

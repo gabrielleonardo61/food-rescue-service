@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,8 @@ import 'package:foodrescue/auth/session_storage.dart';
 import 'package:foodrescue/core/api_client.dart';
 import 'package:foodrescue/core/lokasi.dart';
 import 'package:foodrescue/driver/driver.dart';
+import 'package:foodrescue/driver/navigasi.dart';
+import 'package:foodrescue/screens/customer/dampak_screen.dart';
 import 'package:foodrescue/screens/customer/pesan_screen.dart';
 import 'package:foodrescue/screens/driver/driver_home_screen.dart';
 import 'package:foodrescue/screens/login_screen.dart';
@@ -44,6 +47,10 @@ Future<void> pasang(
       GoRoute(
         path: '/customer/pesanan',
         builder: (_, _) => const Scaffold(body: Text('Daftar pesanan')),
+      ),
+      GoRoute(
+        path: '/customer/dampak',
+        builder: (_, _) => const DampakScreen(),
       ),
     ],
   );
@@ -91,11 +98,13 @@ Future<void> tunggu(WidgetTester tester, int detik) async {
 
 /// Server palsu layar driver tanpa tugas dan tawaran. Setiap tekan Online/Offline
 /// dan kiriman posisi berkala dicatat berurutan di [kiriman]; seperti server asli,
-/// tekan keenam mengunci tombol 300 detik.
-ApiClient apiDriver(List<String> kiriman) {
+/// tekan keenam mengunci tombol 300 detik. [online]: status saat layar dibuka.
+ApiClient apiDriver(List<String> kiriman, {bool online = false}) {
   var tekan = 0;
   return apiPalsu((r) async {
     switch (r.url.path) {
+      case '/driver/status':
+        return balas({'online': online});
       case '/driver/online' || '/driver/offline':
         kiriman.add(r.url.pathSegments.last);
         tekan++;
@@ -142,10 +151,76 @@ void main() {
     );
     final rute = (await ambilRute(api))!;
 
-    expect(rute.polylines, ['_p~iF~ps|U_ulLnnqC']);
     expect([rute.merchant.lat, rute.merchant.lng], [-6.36, 106.83]);
     expect([rute.customer.lat, rute.customer.lng], [-6.0, 106.82]);
     expect(await ambilRute(apiPalsu((r) async => balas(null))), isNull);
+  });
+
+  test('navigasi diminta dari posisi driver dan langkahnya terbaca', () async {
+    late http.Request diterima;
+    final api = apiPalsu((r) async {
+      diterima = r;
+      return balas({
+        'status': 'ke_merchant',
+        'jarak_meter': 2000,
+        'durasi_detik': 480,
+        'langkah': [
+          {
+            'instruksi': 'Belok kiri',
+            'jarak_meter': 2000,
+            'polyline': '_p~iF~ps|U_ulLnnqC',
+          },
+        ],
+      });
+    });
+    final rute = (await ambilNavigasi(api, const Titik('', -6.36, 106.83)))!;
+
+    expect(diterima.url.path, '/driver/navigasi');
+    expect(diterima.url.queryParameters, {'lat': '-6.36', 'lng': '106.83'});
+    expect(rute.single.instruksi, 'Belok kiri');
+    expect(rute.single.jarakMeter, 2000);
+    expect(rute.single.titik, [
+      [38.5, -120.2],
+      [40.7, -120.95],
+    ]);
+    final tanpaTugas = apiPalsu((r) async => balas(null));
+    expect(await ambilNavigasi(tanpaTugas, const Titik('', 0, 0)), isNull);
+  });
+
+  test('petunjuk = belokan di ujung langkah tempat driver berada', () {
+    // Tiga langkah lurus ke utara sepanjang bujur 106.8.
+    LangkahNavigasi langkah(String instruksi, double dari, double ke, int m) =>
+        LangkahNavigasi(
+          instruksi: instruksi,
+          jarakMeter: m,
+          titik: [
+            [dari, 106.8],
+            [ke, 106.8],
+          ],
+        );
+    final rute = [
+      langkah('Ke arah utara', -6.2, -6.199, 111),
+      langkah('Belok kanan ke Jl. A', -6.199, -6.197, 221),
+      langkah('Belok kiri ke Jl. B', -6.197, -6.196, 111),
+    ];
+    Arah arah(double lat, [double lng = 106.8]) =>
+        arahDari(rute, Titik('', lat, lng))!;
+
+    expect(arah(-6.1995).petunjuk, 'Dalam 60 m: Belok kanan ke Jl. A');
+    expect(arah(-6.1995).sisaMeter, closeTo(55.3 + 221 + 111, 0.5));
+    expect(arah(-6.198).petunjuk, 'Dalam 110 m: Belok kiri ke Jl. B');
+    expect(arah(-6.198).sisaMeter, closeTo(110.5 + 111, 0.5));
+    expect(arah(-6.198).jarakDariRute, closeTo(0, 0.01));
+    expect(arah(-6.1965).petunjuk, 'Tujuan dalam 60 m'); // langkah terakhir
+    expect(arah(-6.1965).sisaMeter, closeTo(55.3, 0.5));
+
+    // 0,001 derajat ke timur dari rute: keluar jalur.
+    final keluar = arah(-6.198, 106.801);
+    expect(keluar.jarakDariRute, closeTo(110.7, 0.5));
+    expect(keluar.jarakDariRute, greaterThan(batasKeluarJalurMeter));
+
+    expect(arahDari(const [], const Titik('', 0, 0)), isNull);
+    expect(jarakSingkat(1234), '1,2 km');
   });
 
   testWidgets(
@@ -355,6 +430,123 @@ void main() {
     expect(diminta, hasLength(3)); // sudah tersambung: berhenti mengecek
   });
 
+  testWidgets('alamat tersimpan dipilih, disimpan, dan dihapus', (
+    tester,
+  ) async {
+    Map<String, Object> alamat(int id, String nama, double lat) => {
+      'id': id,
+      'nama': nama,
+      'alamat': 'Jl. $nama',
+      'lat': lat,
+      'lng': 106.8,
+    };
+    final tersimpan = [alamat(1, 'Rumah', -6.2)];
+    final ongkirDiminta = <String>[];
+    final dikirim = <String>[];
+    final api = apiPalsu((r) async {
+      switch ((r.method, r.url.path)) {
+        case (_, '/listing'):
+          return balas([
+            {
+              'id': 1,
+              'nama_menu': 'Nasi Ayam',
+              'nama_merchant': 'Warung',
+              'harga_normal': 20000,
+              'harga_khusus': 10000,
+              'stok': 3,
+              'batas_waktu_pengambilan': '2099-01-01T20:00:00',
+            },
+          ]);
+        case (_, '/ongkir'):
+          ongkirDiminta.add(r.url.queryParameters['lat']!);
+          return balas({'jarak_meter': 3000, 'ongkir': 8000});
+        case ('GET', '/customer/alamat'):
+          return balas(tersimpan.reversed.toList());
+        case ('POST', '/customer/alamat'):
+          dikirim.add(r.body);
+          if (tersimpan.length >= 5) {
+            return balas({
+              'detail': 'Alamat tersimpan sudah 5. Hapus salah satu dulu.',
+            }, 400);
+          }
+          final isi = jsonDecode(r.body) as Map<String, dynamic>;
+          final baru = {...alamat(tersimpan.length + 1, '', 0), ...isi};
+          tersimpan.add(baru.cast<String, Object>());
+          return balas(baru);
+        case ('DELETE', final path):
+          dikirim.add('hapus ${r.url.pathSegments.last}');
+          tersimpan.removeWhere((a) => path.endsWith('/${a['id']}'));
+          return balas({'message': 'Alamat dihapus.'});
+      }
+      return balas({'detail': 'Tidak ada.'}, 404);
+    });
+    await pasang(tester, api, const PesanScreen(listingId: 1));
+    await tester.tap(find.text('Diantar'));
+    await tester.pumpAndSettle();
+
+    Future<void> tekan(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    // Alamat tersimpan dipilih: ongkir dihitung dari titiknya, tanpa tombol simpan.
+    expect(find.text('Jl. Rumah'), findsOneWidget);
+    await tekan(find.text('Rumah'));
+    expect(ongkirDiminta, ['-6.2']);
+    expect(find.text('Ongkir: Rp8.000'), findsOneWidget);
+    expect(find.text('Simpan alamat ini'), findsNothing);
+
+    // Titik dari peta disimpan dengan nama; alamatnya = isi kolom alamat.
+    await tekan(find.text('Ganti titik di peta'));
+    await tekan(find.text('Asrama UI'));
+    expect(ongkirDiminta, ['-6.2', '-6.3488']);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Alamat antar'),
+      'Asrama UI Gedung C',
+    );
+    await tekan(find.text('Simpan alamat ini'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nama alamat'),
+      ' Kos ',
+    );
+    await tekan(find.text('Simpan'));
+    expect(jsonDecode(dikirim.single), {
+      'nama': 'Kos',
+      'alamat': 'Asrama UI Gedung C',
+      'lat': -6.3488,
+      'lng': 106.8296,
+    });
+    expect(find.text('Kos'), findsOneWidget);
+    expect(find.text('Simpan alamat ini'), findsNothing); // sudah tersimpan
+    expect(ongkirDiminta, hasLength(2)); // menyimpan tidak menghitung ulang
+    await tungguSnackBar(tester);
+
+    // Sudah 5: ditolak dengan pesan server, daftar tidak berubah.
+    tersimpan.addAll([for (var i = 3; i <= 5; i++) alamat(i, 'Lain $i', -6.1)]);
+    await tekan(find.text('Ganti titik di peta'));
+    await tekan(find.text('Stasiun UI'));
+    await tekan(find.text('Simpan alamat ini'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nama alamat'),
+      'Kantor',
+    );
+    await tekan(find.text('Simpan'));
+    expect(
+      find.text('Alamat tersimpan sudah 5. Hapus salah satu dulu.'),
+      findsOneWidget,
+    );
+    expect(tersimpan, hasLength(5));
+    await tungguSnackBar(tester);
+
+    // Hapus: hilang dari daftar, titik antar yang sedang dipilih tetap.
+    await tekan(find.byTooltip('Hapus Rumah'));
+    expect(dikirim.last, 'hapus 1');
+    expect(find.text('Rumah'), findsNothing);
+    expect(find.text('Ongkir: Rp8.000'), findsOneWidget);
+  });
+
   testWidgets('layar menunggu server lalu memuat ulang sendiri', (
     tester,
   ) async {
@@ -515,7 +707,7 @@ void main() {
     expect(dikirim, hasLength(2));
   });
 
-  testWidgets('rute dimuat ulang saat tugas atau statusnya berganti', (
+  testWidgets('navigasi layar penuh selama tugas; kode tampil di merchant', (
     tester,
   ) async {
     Map<String, dynamic>? tugas(int id, String status) => {
@@ -526,67 +718,218 @@ void main() {
       'harga_khusus': 10000,
       'status': status,
       'metode': 'antar',
+      'pickup_code': 'ABC123',
     };
     var tugasSekarang = tugas(7, 'ditugaskan');
     var ruteDiminta = 0;
+    final navigasiDiminta = <String>[]; // lat posisi driver tiap permintaan
+    final batal = <String>[];
+    final tiba = <String>[]; // lat yang dilaporkan ke /driver/tiba
+    var tibaGagal = false;
     var putus = false;
     final api = apiPalsu((r) async {
       if (putus) throw http.ClientException('koneksi putus');
       switch (r.url.path) {
+        case '/driver/status':
+          return balas({'online': true});
+        case '/driver/tiba':
+          tiba.add('${jsonDecode(r.body)['lat']}');
+          return tibaGagal
+              ? balas({'detail': 'Anda belum sampai di merchant.'}, 400)
+              : balas({'message': 'Merchant sudah dikabari.'});
         case '/driver/tugas':
           return balas(tugasSekarang);
+        case '/driver/tugas/8/batal':
+          batal.add(r.method);
+          tugasSekarang = null;
+          return balas({'message': 'Tugas dibatalkan.'});
         case '/driver/rute':
           ruteDiminta++;
           return balas({
-            'legs': [
-              {'jarak_meter': 1, 'durasi_detik': 1, 'polyline': ''},
-            ],
+            'legs': <Object>[],
             'titik': {
-              'merchant': {'lat': -6.36, 'lng': 106.83},
-              'customer': {'lat': -6.35, 'lng': 106.82},
+              'merchant': {'lat': 40.7, 'lng': -120.95},
+              'customer': {'lat': 38.5, 'lng': -120.2},
             },
+          });
+        case '/driver/navigasi':
+          navigasiDiminta.add(r.url.queryParameters['lat']!);
+          return balas({
+            'langkah': [
+              // Garis (38.5, -120.2) ke (40.7, -120.95).
+              {
+                'instruksi': 'Ke arah utara',
+                'jarak_meter': 250000,
+                'polyline': '_p~iF~ps|U_ulLnnqC',
+              },
+              {
+                'instruksi': 'Belok kanan ke Jl. Mawar',
+                'jarak_meter': 0,
+                'polyline': '',
+              },
+            ],
           });
       }
       return balas({'detail': 'Tidak ada.'}, 404);
     });
-    await pasang(tester, api, const DriverHomeScreen());
-    final peta = find.text('Peta rute: Merchant > Customer');
-    expect(peta, findsOneWidget);
-    expect(ruteDiminta, 1);
+    final gps = StreamController<Titik>.broadcast();
+    addTearDown(gps.close);
+    var gpsGagal = true;
+    var gpsDidengar = 0;
+    final latar = <bool>[];
+    await pasang(
+      tester,
+      api,
+      DriverHomeScreen(
+        bacaPosisi: () async => const Titik('Lokasi saya', 38.5, -120.2),
+        kirimPosisiLatar: (aktif) async => latar.add(aktif),
+        ikutiPosisi: () {
+          gpsDidengar++;
+          return gpsGagal
+              ? Stream<Titik>.error(
+                  const LokasiException('GPS mati. Nyalakan lokasi di HP.'),
+                )
+              : gps.stream;
+        },
+      ),
+    );
 
-    Future<void> putaranPolling() async {
-      await tester.pump(const Duration(seconds: 5));
+    Future<void> posisi(double lat, double lng) async {
+      gps.add(Titik('Lokasi saya', lat, lng));
       await tester.pumpAndSettle();
     }
 
-    await putaranPolling(); // tugas sama: rute tidak diminta lagi
-    expect(ruteDiminta, 1);
+    Future<void> putaranPolling() => tunggu(tester, 5);
+    const kode = 'Tunjukkan kode ke merchant: ABC123';
+    const tanpaKode = 'Kode muncul saat Anda sampai di merchant.';
+    const ujiCoba = 'Uji coba: anggap saya di merchant';
 
-    // Satu putaran gagal: pesan error muncul lalu hilang di atas kartu tugas,
-    // tetapi peta tetap yang sama (tidak dibuat ulang).
-    final elemenPeta = tester.element(peta);
+    // Langsung layar penuh tanpa beranda; GPS gagal tampil lalu dicoba lagi.
+    // Status Online dibaca dari server: posisi dikirim di latar belakang.
+    expect(latar, [true]);
+    expect(find.text('Peta navigasi ke Merchant'), findsOneWidget);
+    expect(find.text('Beranda Driver'), findsNothing);
+    final tombolBatal = find.descendant(
+      of: find.byType(BottomAppBar),
+      matching: find.text('Batalkan tugas'),
+    );
+    expect(tombolBatal, findsOneWidget);
+    expect(
+      find.text('GPS mati. Nyalakan lokasi di HP. Dicoba lagi...'),
+      findsOneWidget,
+    );
+    expect(find.text(tanpaKode), findsOneWidget);
+    expect(find.textContaining('ABC123'), findsNothing);
+    expect(navigasiDiminta, isEmpty);
+    gpsGagal = false;
+    await tunggu(tester, 10);
+    expect(gpsDidengar, 2);
+
+    // Posisi pertama: rute diminta sekali, belokan berikutnya tampil.
+    await posisi(38.5, -120.2);
+    expect(navigasiDiminta, ['38.5']);
+    expect(find.textContaining('GPS mati'), findsNothing);
+    expect(find.textContaining(': Belok kanan ke Jl. Mawar'), findsOneWidget);
+
+    // Polling, juga yang gagal, tidak membuat navigasi ulang (rute Google berbayar).
+    final elemenPeta = tester.element(find.text('Peta navigasi ke Merchant'));
     putus = true;
     await putaranPolling();
     expect(find.text(pesanTerputus), findsOneWidget);
-    expect(tester.element(peta), same(elemenPeta));
     putus = false;
     await putaranPolling();
     expect(find.text(pesanTerputus), findsNothing);
-    expect(tester.element(peta), same(elemenPeta));
+    expect(
+      tester.element(find.text('Peta navigasi ke Merchant')),
+      same(elemenPeta),
+    );
+    expect(navigasiDiminta, hasLength(1));
     expect(ruteDiminta, 1);
 
-    tugasSekarang = tugas(8, 'ditugaskan'); // tugas baru, status sama
+    // Keluar jalur 3 posisi berturut-turut: rute dihitung ulang, paling sering
+    // sekali per 20 detik.
+    await tunggu(tester, 10); // lebih dari 20 detik sejak permintaan pertama
+    await posisi(38.5, -119.0);
+    await posisi(38.5, -119.0);
+    expect(navigasiDiminta, hasLength(1));
+    await posisi(38.5, -119.0);
+    expect(navigasiDiminta, hasLength(2));
+    for (var i = 0; i < 3; i++) {
+      await posisi(38.5, -119.0);
+    }
+    expect(navigasiDiminta, hasLength(2)); // masih dalam jeda
+    await tunggu(tester, 20);
+    expect(navigasiDiminta, hasLength(3));
+
+    // Uji coba (debug saja): kode bisa dilihat tanpa ke merchant, dan merchant
+    // dikabari dengan titik toko.
+    await tester.ensureVisible(find.text(ujiCoba));
+    await tester.tap(find.text(ujiCoba));
+    await tester.pumpAndSettle();
+    expect(find.text(kode), findsOneWidget);
+    expect(tiba, ['40.7']);
+    await tester.ensureVisible(find.text(ujiCoba));
+    await tester.tap(find.text(ujiCoba));
+    await tester.pumpAndSettle();
+    expect(find.text(tanpaKode), findsOneWidget);
+
+    // Kode tampil dalam 20 m dari merchant, lalu tetap walau menjauh lagi.
+    // Merchant dikabari dengan posisi pertama dalam 20 m; gagal dicoba lagi pada
+    // posisi berikutnya, berhasil tidak dikirim lagi.
+    tibaGagal = true;
+    await posisi(40.70025, -120.95); // sekitar 28 m
+    expect(find.text(tanpaKode), findsOneWidget);
+    expect(tiba, ['40.7']);
+    await posisi(40.7001, -120.95); // sekitar 11 m
+    expect(find.text(kode), findsOneWidget);
+    expect(find.text(ujiCoba), findsNothing);
+    expect(tiba, ['40.7', '40.7001']);
+    await posisi(40.70005, -120.95); // masih gagal: tetap posisi pertama
+    expect(tiba, ['40.7', '40.7001', '40.7001']);
+    tibaGagal = false;
+    await posisi(40.71, -120.95);
+    expect(find.text(kode), findsOneWidget);
+    expect(tiba, ['40.7', '40.7001', '40.7001', '40.7001']);
+    await posisi(40.7001, -120.95);
+    expect(tiba, hasLength(4));
+
+    // Tugas baru dengan status sama: navigasi baru, kode tersembunyi lagi.
+    tugasSekarang = tugas(8, 'ditugaskan');
     await putaranPolling();
     expect(ruteDiminta, 2);
+    expect(find.text(tanpaKode), findsOneWidget);
+    await posisi(38.6, -120.2);
+    expect(navigasiDiminta, hasLength(4));
 
+    // Merchant memverifikasi kode: tujuan berganti ke customer.
     tugasSekarang = tugas(8, 'diantar');
     await putaranPolling();
     expect(ruteDiminta, 3);
+    expect(find.text('Peta navigasi ke Customer'), findsOneWidget);
+    expect(find.textContaining('ABC123'), findsNothing);
+    expect(find.text('Tandai terkirim'), findsOneWidget);
+    await posisi(38.6, -120.2);
+    expect(navigasiDiminta, hasLength(5));
+    await posisi(38.5, -120.2); // di titik antar: bukan kedatangan di merchant
+    expect(tiba, hasLength(4));
 
-    tugasSekarang = null;
-    await putaranPolling();
-    expect(peta, findsNothing);
+    // Dibatalkan lewat bar bawah, tanpa menggulir: dua kali konfirmasi, lalu
+    // kembali ke beranda dan GPS navigasi berhenti.
+    expect(tombolBatal, findsOneWidget);
+    await tester.tap(tombolBatal);
+    await tester.pumpAndSettle();
+    expect(find.text('Batalkan tugas?'), findsOneWidget);
+    await tester.tap(find.text('Batalkan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Yakin batalkan tugas?'), findsOneWidget);
+    await tester.tap(find.text('Batalkan'));
+    await tester.pumpAndSettle();
+    expect(batal, ['POST']);
+    expect(find.text('Beranda Driver'), findsOneWidget);
+    expect(find.textContaining('Peta navigasi'), findsNothing);
+    expect(gps.hasListener, isFalse);
     expect(ruteDiminta, 3);
+    expect(latar, [true]); // tugas selesai tidak mengubah status Online
   });
 
   testWidgets('peta tawaran tetap sama saat satu polling gagal', (
@@ -596,6 +939,7 @@ void main() {
     final api = apiPalsu((r) async {
       if (putus) throw http.ClientException('koneksi putus');
       return switch (r.url.path) {
+        '/driver/status' => balas({'online': false}),
         '/driver/online' => balas({'terkunci_detik': null}),
         _ => balas(null), // tanpa tugas dan tanpa tawaran dari server
       };
@@ -605,6 +949,7 @@ void main() {
       api,
       DriverHomeScreen(
         bacaPosisi: () async => const Titik('Lokasi saya', -6.36, 106.83),
+        kirimPosisiLatar: (_) async {},
       ),
     );
     await tester.tap(find.byType(SwitchListTile)); // Online: polling berjalan
@@ -627,6 +972,7 @@ void main() {
     tester,
   ) async {
     final kiriman = <String>[];
+    final latar = <bool>[];
     var gpsMati = true;
     await pasang(
       tester,
@@ -635,6 +981,7 @@ void main() {
         bacaPosisi: () async => gpsMati
             ? throw const LokasiException('GPS mati. Nyalakan lokasi di HP.')
             : const Titik('Lokasi saya', -6.36, 106.83),
+        kirimPosisiLatar: (aktif) async => latar.add(aktif),
       ),
     );
     Future<void> geser() async {
@@ -666,6 +1013,7 @@ void main() {
       'offline',
     ]);
     expect(find.text('Offline'), findsOneWidget); // tekan keenam tetap berlaku
+    expect(latar, [true, false, true, false, true, false]);
     expect(find.textContaining('bisa diubah lagi pukul'), findsOneWidget);
     expect(bisaDitekan(), isFalse);
     await geser(); // terkunci: tidak ada yang dikirim
@@ -702,33 +1050,83 @@ void main() {
     expect(alamatDari(const [Placemark(street: '   ')]), isNull);
   });
 
-  testWidgets('Offline dikirim setelah kiriman posisi yang sedang berjalan', (
+  testWidgets('posisi dikirim di latar belakang; Offline gagal tetap Online', (
     tester,
   ) async {
     final kiriman = <String>[];
+    final latar = <bool>[];
+    var offlineGagal = true;
+    final api = apiPalsu((r) async {
+      switch (r.url.path) {
+        case '/driver/status':
+          return balas({'online': false});
+        case '/driver/online':
+          kiriman.add('online');
+          return balas({'terkunci_detik': null});
+        case '/driver/offline':
+          if (offlineGagal) return balas({'detail': 'Server sibuk.'}, 500);
+          kiriman.add('offline');
+          return balas({'terkunci_detik': null});
+        case '/driver/posisi':
+          kiriman.add('posisi');
+          return balas({'message': 'ok'});
+      }
+      return balas(null);
+    });
     await pasang(
       tester,
-      apiDriver(kiriman),
+      api,
       DriverHomeScreen(
-        // GPS lambat: kiriman posisi berkala masih membaca GPS saat Offline ditekan.
-        bacaPosisi: () => Future.delayed(
-          const Duration(seconds: 5),
-          () => const Titik('Lokasi saya', -6.36, 106.83),
-        ),
+        bacaPosisi: () async => const Titik('Lokasi saya', -6.36, 106.83),
+        kirimPosisiLatar: (aktif) async => latar.add(aktif),
       ),
     );
+    expect(find.text('Offline'), findsOneWidget);
+    expect(latar, isEmpty);
 
     await tester.tap(find.byType(SwitchListTile));
-    await tunggu(tester, 6); // membaca GPS 5 detik, lalu langsung dikirim
+    await tester.pumpAndSettle();
+    expect(find.text('Online'), findsOneWidget);
+    expect(latar, [true]);
+    await tunggu(tester, 65); // layar sendiri tidak mengirim posisi
     expect(kiriman, ['online']);
-    await tunggu(tester, 31); // kiriman berkala detik ke-35 sedang membaca GPS
-    await tester.tap(find.byType(SwitchListTile)); // Offline
-    await tunggu(tester, 1);
-    await tester.tap(find.byType(SwitchListTile)); // terkunci selama dikirim
-    await tunggu(tester, 4);
-    expect(kiriman, ['online', 'posisi', 'offline']);
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+    expect(find.text('Server sibuk.'), findsOneWidget);
+    expect(find.text('Online'), findsOneWidget);
+    expect(latar, [true]);
+    await tungguSnackBar(tester);
+
+    offlineGagal = false;
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
     expect(find.text('Offline'), findsOneWidget);
-    await tunggu(tester, 60);
-    expect(kiriman, ['online', 'posisi', 'offline']);
+    expect(kiriman, ['online', 'offline']);
+    expect(latar, [true, false]);
+  });
+
+  testWidgets('status Online dari server dipakai saat layar dibuka', (
+    tester,
+  ) async {
+    final kiriman = <String>[];
+    final latar = <bool>[];
+    await pasang(
+      tester,
+      apiDriver(kiriman, online: true),
+      DriverHomeScreen(
+        bacaPosisi: () async => const Titik('Lokasi saya', -6.36, 106.83),
+        kirimPosisiLatar: (aktif) async => latar.add(aktif),
+      ),
+    );
+    // Tanpa menekan Online lagi (tidak dihitung sebagai tekan tombol).
+    expect(find.text('Online'), findsOneWidget);
+    expect(kiriman, isEmpty);
+    expect(latar, [true]);
+
+    // Layar ditutup (keluar akun, aplikasi diusap): status dan layanan tetap.
+    await tester.pumpWidget(const SizedBox());
+    expect(latar, [true]);
+    expect(kiriman, isEmpty);
   });
 }

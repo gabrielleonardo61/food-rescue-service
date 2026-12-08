@@ -50,6 +50,18 @@ Future<Titik> posisiSaya() async {
   }
 }
 
+/// Posisi perangkat terus-menerus: posisi sekarang dulu (izin dan GPS dicek
+/// [posisiSaya]), lalu setiap kali berpindah 5 m. Berhenti saat langganan dibatalkan.
+Stream<Titik> aliranPosisi() async* {
+  yield await posisiSaya();
+  yield* Geolocator.getPositionStream(
+    locationSettings: const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 5,
+    ),
+  ).map((p) => Titik('Lokasi saya', p.latitude, p.longitude));
+}
+
 /// Alamat tulisan sebuah titik dari geocoder bawaan HP, atau null jika tidak
 /// terbaca (tanpa internet, titik di tengah laut, dan sebagainya).
 Future<String?> alamatTitik(double lat, double lng) async {

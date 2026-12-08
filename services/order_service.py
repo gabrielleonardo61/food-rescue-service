@@ -16,6 +16,7 @@ transaksi yang sama dengan perubahan statusnya.
 import logging
 import secrets
 import sqlite3
+import threading
 from collections.abc import Callable
 
 from services import lokasi_service, ongkir_service, pendaftaran_service, poin_service
@@ -45,9 +46,20 @@ OWNED_BY_MERCHANT = """
                    WHERE fi.merchant_id = ?)
 """
 
-# Fungsi pengirim push untuk kejadian di order_service (driver_batal). Didaftarkan
+# Fungsi pengirim push untuk kejadian di order_service (driver_batal, pesanan_masuk,
+# driver_tiba, kode_terverifikasi, pesanan_selesai, antar_selesai). Didaftarkan
 # backend bersama poin_service.atur_pengirim_push().
 _pengirim: Callable[[list[dict]], None] | None = None
+
+# Sama dengan _radiusSampaiMeter di aplikasi (navigasi_tugas.dart): kode pesanan
+# muncul di HP driver pada jarak yang sama dengan saat merchant dikabari.
+_RADIUS_TIBA_METER = 20
+
+# Order yang kedatangan driver-nya sudah dikabarkan ke merchant.
+# shortcut: di memori proses, jadi setelah backend restart merchant bisa dikabari
+# sekali lagi untuk order yang sama; pindahkan ke kolom orders jika mengganggu.
+_tiba_dikabarkan: set[int] = set()
+_kunci_tiba = threading.Lock()  # endpoint sync berjalan di banyak thread
 
 
 def atur_pengirim_push(fungsi: Callable[[list[dict]], None] | None) -> None:
@@ -63,6 +75,10 @@ def _kirim_push(kejadian: list[dict]) -> None:
         _pengirim(kejadian)
     except Exception:  # noqa: BLE001
         _log.exception("Notifikasi push gagal dikirim")
+
+
+def _rupiah(n: int) -> str:
+    return f"Rp{n:,}".replace(",", ".")
 
 
 def _bagikan_tawaran() -> None:
@@ -190,7 +206,26 @@ def create_order(
                 ongkir,
             ),
         )
-        return cursor.lastrowid
+        order_id = cursor.lastrowid
+        menu = conn.execute(
+            """SELECT fi.merchant_id, fi.nama_menu FROM listings l
+               JOIN food_items fi ON fi.id = l.food_item_id WHERE l.id = ?""",
+            (listing_id,),
+        ).fetchone()
+    cara = "diantar" if metode == "antar" else "ambil sendiri"
+    _kirim_push(
+        [
+            {
+                "user_id": menu["merchant_id"],
+                "jenis": "pesanan_masuk",
+                "order_id": order_id,
+                "judul": "Pesanan masuk",
+                "isi": f"Pesanan #{order_id}: {jumlah} porsi {menu['nama_menu']}, "
+                f"{cara}. Konfirmasi atau tolak di aplikasi.",
+            }
+        ]
+    )
+    return order_id
 
 
 def confirm_order(merchant_id: int, order_id: int) -> str:
@@ -275,7 +310,21 @@ def verify_pickup(merchant_id: int, pickup_code: str) -> sqlite3.Row:
             )
         if cursor.rowcount == 0:
             raise ValueError("Kode tidak valid, kedaluwarsa, atau sudah dipakai.")
-        return conn.execute(SELECT + " WHERE o.id = ?", (row["id"],)).fetchone()
+        hasil = conn.execute(SELECT + " WHERE o.id = ?", (row["id"],)).fetchone()
+    if hasil["metode"] == "antar":
+        _kirim_push(
+            [
+                {
+                    "user_id": hasil["driver_id"],
+                    "jenis": "kode_terverifikasi",
+                    "order_id": hasil["id"],
+                    "judul": "Pesanan terkonfirmasi",
+                    "isi": f"Merchant sudah memverifikasi kode pesanan #{hasil['id']}. "
+                    f"Antar ke {hasil['alamat_antar']}.",
+                }
+            ]
+        )
+    return hasil
 
 
 def selesaikan_antar(driver_id: int, order_id: int, lat: float, lng: float) -> str:
@@ -286,8 +335,10 @@ def selesaikan_antar(driver_id: int, order_id: int, lat: float, lng: float) -> s
     expire_outdated()
     with transaction() as conn:
         order = conn.execute(
-            "SELECT customer_id FROM orders "
-            "WHERE id = ? AND driver_id = ? AND status = 'diantar'",
+            """SELECT o.customer_id, o.jumlah, o.ongkir, fi.nama_menu, fi.merchant_id
+               FROM orders o JOIN listings l ON l.id = o.listing_id
+               JOIN food_items fi ON fi.id = l.food_item_id
+               WHERE o.id = ? AND o.driver_id = ? AND o.status = 'diantar'""",
             (order_id, driver_id),
         ).fetchone()
         if order is None:
@@ -309,7 +360,69 @@ def selesaikan_antar(driver_id: int, order_id: int, lat: float, lng: float) -> s
             )
         else:
             poin_service.catat_poin(conn, driver_id, "antar_gagal_terkirim", order_id)
-        return status
+    if status == "selesai":
+        pendapatan = ongkir_service.pendapatan_driver(order["ongkir"])
+        _kirim_push(
+            [
+                {
+                    "user_id": order["merchant_id"],
+                    "jenis": "pesanan_selesai",
+                    "order_id": order_id,
+                    "judul": "Pesanan selesai",
+                    "isi": f"Pesanan #{order_id} ({order['jumlah']} porsi "
+                    f"{order['nama_menu']}) sudah diterima customer.",
+                },
+                {
+                    "user_id": driver_id,
+                    "jenis": "antar_selesai",
+                    "order_id": order_id,
+                    "judul": "Pesanan selesai",
+                    "isi": f"Pengantaran pesanan #{order_id} selesai. "
+                    f"Pendapatan {_rupiah(pendapatan)}.",
+                },
+            ]
+        )
+    return status
+
+
+def lapor_tiba(driver_id: int, lat: float, lng: float) -> None:
+    """Driver sampai di merchant (dalam 20 m dari titik toko): kabari merchant,
+    sekali per pesanan. ValueError jika driver tidak sedang menuju merchant atau
+    masih lebih dari 20 m dari titik toko.
+    """
+    with transaction() as conn:
+        order = conn.execute(
+            """SELECT o.id, o.jumlah, fi.nama_menu, fi.merchant_id,
+                      d.nama AS nama_driver, lm.lat, lm.lng
+               FROM orders o JOIN listings l ON l.id = o.listing_id
+               JOIN food_items fi ON fi.id = l.food_item_id
+               JOIN users d ON d.id = o.driver_id
+               JOIN lokasi_user lm ON lm.user_id = fi.merchant_id
+               WHERE o.driver_id = ? AND o.status = 'ditugaskan'""",
+            (driver_id,),
+        ).fetchone()
+    if order is None:
+        raise ValueError("Anda tidak sedang menuju merchant.")
+    jarak = lokasi_service.jarak_garis_lurus((lat, lng), (order["lat"], order["lng"]))
+    if jarak > _RADIUS_TIBA_METER:
+        raise ValueError("Anda belum sampai di merchant.")
+    with _kunci_tiba:
+        if order["id"] in _tiba_dikabarkan:
+            return
+        _tiba_dikabarkan.add(order["id"])
+    _kirim_push(
+        [
+            {
+                "user_id": order["merchant_id"],
+                "jenis": "driver_tiba",
+                "order_id": order["id"],
+                "judul": "Driver telah tiba",
+                "isi": f"{order['nama_driver']} sudah di toko untuk pesanan "
+                f"#{order['id']} ({order['jumlah']} porsi {order['nama_menu']}). "
+                "Minta kodenya lalu verifikasi.",
+            }
+        ]
+    )
 
 
 def cancel_order(customer_id: int, order_id: int) -> None:

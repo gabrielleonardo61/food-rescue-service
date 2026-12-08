@@ -91,6 +91,9 @@ def test_top_surplus_menus_kosong_dan_menu_nonaktif(conn):
         "INSERT INTO riwayat_poin (user_id, perubahan, alasan, waktu) VALUES (1, -10, 'x', '2026-01-01')",
         "INSERT INTO food_items (merchant_id, nama_menu, berat_gram) VALUES (1, 'X', 0)",
         "INSERT INTO lokasi_user (user_id, lat, lng, waktu) VALUES (1, 91, 0, '2026-01-01')",
+        "INSERT INTO alamat_customer (customer_id, nama, alamat, lat, lng, waktu) VALUES (1, ' ', 'Jl. X', 0, 0, '2026-01-01')",
+        "INSERT INTO alamat_customer (customer_id, nama, alamat, lat, lng, waktu) VALUES (1, 'Rumah', 'Jl. X', 0, 181, '2026-01-01')",
+        "INSERT INTO alamat_customer (customer_id, nama, alamat, lat, lng, waktu) VALUES (99, 'Rumah', 'Jl. X', 0, 0, '2026-01-01')",
     ],
 )
 def test_schema_menolak_data_tidak_valid(conn, sql):

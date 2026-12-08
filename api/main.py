@@ -24,7 +24,7 @@ async def penjadwal():
         try:
             await asyncio.to_thread(poin_service.bagikan_tawaran)
         except Exception:  # noqa: BLE001
-            logging.exception("Penjadwal tawaran gagal")
+            _log.exception("Penjadwal tawaran gagal")
         await asyncio.sleep(JEDA_PENJADWAL_DETIK)
 
 

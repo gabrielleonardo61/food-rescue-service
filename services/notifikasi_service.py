@@ -31,11 +31,15 @@ def _inisialisasi():
 
 
 def _kirim_satu(token: str, judul: str, isi: str, data: dict[str, str]) -> bool:
-    """Kirim ke satu HP. Kembalikan False jika token ditolak FCM (harus dihapus)."""
+    """Kirim ke satu HP. Kembalikan False jika token ditolak FCM (harus dihapus).
+
+    token berisi Firebase Installation ID (FID) dari register()/onRegistered di
+    aplikasi; nama kolom dan field API tetap "token".
+    """
     from firebase_admin import messaging
 
     pesan = messaging.Message(
-        token=token,
+        fid=token,
         notification=messaging.Notification(title=judul, body=isi),
         data=data,
     )
