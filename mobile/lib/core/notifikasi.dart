@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -34,6 +36,14 @@ String? tujuanNotifikasi(String? isi) {
   };
 }
 
+// Id ini juga ditulis di AndroidManifest (default_notification_channel_id).
+const _saluranId = 'pesanan';
+const _saluran = AndroidNotificationChannel(
+  _saluranId,
+  'Pesanan',
+  importance: Importance.max,
+);
+
 /// Notifikasi push. Tanpa google-services.json fitur ini diam saja.
 Future<void> mulaiNotifikasi(ApiClient api, AuthState auth) async {
   try {
@@ -44,11 +54,19 @@ Future<void> mulaiNotifikasi(ApiClient api, AuthState auth) async {
     final lokal = FlutterLocalNotificationsPlugin();
     await lokal.initialize(
       settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        // Ikon kecil notifikasi harus putih transparan; ikon aplikasi jadi kotak putih.
+        android: AndroidInitializationSettings('@drawable/ic_notifikasi'),
       ),
       onDidReceiveNotificationResponse: (r) =>
           notifikasiDiketuk.value = r.payload,
     );
+    // Dibuat sejak awal supaya push saat aplikasi tertutup juga memakainya
+    // (default_notification_channel_id di AndroidManifest).
+    await lokal
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.createNotificationChannel(_saluran);
 
     const penyimpanan = FlutterSecureStorage();
     // FID terakhir HP ini, disimpan karena belum pasti onRegistered muncul
@@ -94,10 +112,11 @@ Future<void> mulaiNotifikasi(ApiClient api, AuthState auth) async {
         body: n.body,
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
-            'pesanan',
+            _saluranId,
             'Pesanan',
             importance: Importance.max,
             priority: Priority.high,
+            color: Color(0xFFD23B2A), // merah merek, sama dengan push FCM
           ),
         ),
         payload: isiNotifikasi(pesan.data),
