@@ -196,9 +196,7 @@ def test_poin_sama_driver_paling_lama_menganggur_didahulukan(db):
 
 
 def driver_b_offline(conn):
-    conn.execute(
-        "UPDATE lokasi_user SET waktu = ? WHERE user_id = ?", (_waktu(5), DRIVER_B)
-    )
+    conn.execute("DELETE FROM lokasi_user WHERE user_id = ?", (DRIVER_B,))
 
 
 def test_order_customer_berpoin_lebih_tinggi_didahulukan(db):
@@ -218,6 +216,14 @@ def test_poin_customer_sama_yang_lebih_dulu_dikonfirmasi_didahulukan(db):
     assert tawaran_untuk(DRIVER_A, db)["order_id"] == sari
 
 
+def test_driver_tetap_online_walau_posisinya_lama(db):
+    # HP ditutup: posisi berhenti dikirim, tetapi status hanya berubah lewat tombol.
+    db.execute("UPDATE lokasi_user SET waktu = ?", (_waktu(24 * 60),))
+    order = pesan_antar(db, BUDI)
+
+    assert tawaran_untuk(DRIVER_A, db)["order_id"] == order
+
+
 def test_driver_offline_atau_sedang_mengantar_tidak_ditawari(db):
     sibuk = pesan_antar(db, SARI)
     db.execute(
@@ -225,9 +231,7 @@ def test_driver_offline_atau_sedang_mengantar_tidak_ditawari(db):
         "WHERE id = ?",
         (DRIVER_A, _waktu(), sibuk),
     )
-    db.execute(
-        "UPDATE lokasi_user SET waktu = ? WHERE user_id = ?", (_waktu(3), DRIVER_B)
-    )
+    driver_b_offline(db)
     pesan_antar(db, BUDI)
 
     assert tawaran_untuk(DRIVER_A, db) is None
@@ -429,9 +433,7 @@ def test_rute_gagal_tidak_dicoba_ulang_dalam_semenit(db, monkeypatch):
         raise ValueError("Gagal menghitung rute: tidak ada jalan")
 
     monkeypatch.setattr(lokasi_service, "hitung_rute", gagal)
-    db.execute(
-        "UPDATE lokasi_user SET waktu = ? WHERE user_id = ?", (_waktu(5), DRIVER_B)
-    )
+    driver_b_offline(db)
     pesan_antar(db, BUDI)
     for _ in range(3):  # tiga kali polling halaman Driver
         assert tawaran_untuk(DRIVER_A, db) is None

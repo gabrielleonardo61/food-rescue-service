@@ -72,24 +72,16 @@ Titik _titik(Map<String, dynamic> json, String kunci, String nama) {
   );
 }
 
-/// Isi poin_service.get_rute_tugas: rute tugas yang sedang dibawa.
+/// Isi poin_service.get_rute_tugas: titik tujuan tugas yang sedang dibawa. Garis
+/// rutenya diminta terpisah (navigasi.dart) dari posisi driver saat itu.
 class RuteTugas {
-  const RuteTugas({
-    required this.polylines,
-    required this.merchant,
-    required this.customer,
-  });
+  const RuteTugas({required this.merchant, required this.customer});
 
-  // Menuju customer, server sudah membuang ruas ke merchant dari legs.
   factory RuteTugas.fromJson(Map<String, dynamic> json) => RuteTugas(
-    polylines: [
-      for (final l in daftarDari(json['legs'])) l['polyline'] as String? ?? '',
-    ],
     merchant: _titik(json, 'merchant', 'Merchant'),
     customer: _titik(json, 'customer', 'Customer'),
   );
 
-  final List<String> polylines;
   final Titik merchant;
   final Titik customer;
 }
@@ -101,9 +93,21 @@ Future<RuteTugas?> ambilRute(ApiClient api) async {
       : RuteTugas.fromJson(Map<String, dynamic>.from(data as Map));
 }
 
-/// Server menganggap driver online 2 menit sejak posisi terakhir diterima.
+/// Posisi terbaru selama Online. Ditolak (400) jika driver sudah Offline.
 Future<void> kirimPosisi(ApiClient api, Titik titik) async {
   await api.put('/driver/posisi', {'lat': titik.lat, 'lng': titik.lng});
+}
+
+/// Status Online di server: tetap sampai driver menekan Offline, walau aplikasi
+/// ditutup atau driver keluar akun.
+Future<bool> ambilStatusOnline(ApiClient api) async {
+  final data = await api.get('/driver/status');
+  return (data as Map)['online'] as bool;
+}
+
+/// Kabari merchant bahwa driver sudah sampai (server mengecek jaraknya).
+Future<void> laporTiba(ApiClient api, Titik titik) async {
+  await api.post('/driver/tiba', {'lat': titik.lat, 'lng': titik.lng});
 }
 
 /// Tombol Online dan Offline. Hasilnya lama tombol terkunci (detik) jika tekan ini

@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart'
+    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -201,6 +204,10 @@ class PetaRute extends StatelessWidget {
           target: LatLng(titik.first.lat, titik.first.lng),
           zoom: 14,
         ),
+        // Peta ada di dalam daftar: tanpa ini geseran diambil daftar, bukan peta.
+        gestureRecognizers: {
+          Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+        },
         markers: {
           for (final t in titik)
             Marker(

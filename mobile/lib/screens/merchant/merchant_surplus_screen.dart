@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/api_client.dart';
 import '../../merchant/surplus.dart';
+import '../../widgets/grafik_batang.dart';
 import '../../widgets/muat_data.dart';
 
 class MerchantSurplusScreen extends StatelessWidget {
@@ -37,7 +38,6 @@ class MerchantSurplusScreen extends StatelessWidget {
                     title: 'Total Surplus',
                     value:
                         '${menuSurplus.fold(0, (n, m) => n + m.totalSurplus)}',
-                    unit: 'porsi',
                     icon: Icons.inventory_2_outlined,
                   ),
                 ),
@@ -46,7 +46,6 @@ class MerchantSurplusScreen extends StatelessWidget {
                   child: _SummaryCard(
                     title: 'Menu Tercatat',
                     value: '${menuSurplus.length}',
-                    unit: 'menu',
                     icon: Icons.restaurant_menu,
                   ),
                 ),
@@ -63,7 +62,9 @@ class MerchantSurplusScreen extends StatelessWidget {
             const Text(
               'Surplus = produksi - terjual. Rekomendasi produksi = rata-rata '
               'penjualan harian dari semua catatan ditambah 10%, muncul setelah '
-              'menu tercatat minimal 7 hari.',
+              'menu tercatat minimal 7 hari. Grafik menunjukkan surplus per '
+              'tanggal dari 30 catatan terakhir; tekan lama satu batang untuk '
+              'melihat angkanya.',
               style: TextStyle(color: Colors.black54),
             ),
             const SizedBox(height: 12),
@@ -75,33 +76,54 @@ class MerchantSurplusScreen extends StatelessWidget {
                   .replaceAll('.', ',');
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.restaurant)),
-                  title: Text(menu.namaMenu),
-                  subtitle: Text(
-                    'Surplus ${menu.totalSurplus} porsi dalam '
-                    '${menu.jumlahHari} hari\n'
-                    'Rata-rata $rataRata porsi/hari',
-                  ),
-                  isThreeLine: true,
-                  trailing: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      const Text('Rekomendasi', style: TextStyle(fontSize: 10)),
-                      Text(
-                        rekomendasi == null
-                            ? 'Belum cukup data'
-                            : '$rekomendasi porsi',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: rekomendasi == null
-                              ? Colors.black54
-                              : Colors.green,
-                        ),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const CircleAvatar(
+                        child: Icon(Icons.restaurant),
                       ),
-                    ],
-                  ),
+                      title: Text(menu.namaMenu),
+                      subtitle: Text(
+                        'Surplus ${menu.totalSurplus} porsi dalam '
+                        '${menu.jumlahHari} hari\n'
+                        'Rata-rata $rataRata porsi/hari',
+                      ),
+                      isThreeLine: true,
+                      trailing: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          const Text(
+                            'Rekomendasi',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                          Text(
+                            rekomendasi == null
+                                ? 'Belum cukup data'
+                                : '$rekomendasi porsi',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: rekomendasi == null
+                                  ? Colors.black54
+                                  : Colors.green,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: GrafikBatang(
+                        judul: 'Surplus per tanggal',
+                        periode: '${menu.pola.length} catatan terakhir',
+                        kosong:
+                            'Tidak ada surplus pada ${menu.pola.length} '
+                            'catatan terakhir.',
+                        data: menu.pola,
+                        teks: (n) => '$n porsi',
+                      ),
+                    ),
+                  ],
                 ),
               );
             }),
@@ -115,13 +137,11 @@ class MerchantSurplusScreen extends StatelessWidget {
 class _SummaryCard extends StatelessWidget {
   final String title;
   final String value;
-  final String unit;
   final IconData icon;
 
   const _SummaryCard({
     required this.title,
     required this.value,
-    required this.unit,
     required this.icon,
   });
 
@@ -149,10 +169,6 @@ class _SummaryCard extends StatelessWidget {
                 fontSize: 24,
                 fontWeight: FontWeight.bold,
               ),
-            ),
-            Text(
-              unit,
-              style: const TextStyle(fontSize: 11),
             ),
           ],
         ),

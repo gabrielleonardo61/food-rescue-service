@@ -50,6 +50,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             onPressed: () => context.push('/customer/pesanan'),
           ),
           IconButton(
+            tooltip: 'Dampak saya',
+            icon: const Icon(Icons.eco),
+            onPressed: () => context.push('/customer/dampak'),
+          ),
+          IconButton(
             tooltip: 'Keluar',
             icon: const Icon(Icons.logout),
             onPressed: () => context.read<AuthState>().logout(),

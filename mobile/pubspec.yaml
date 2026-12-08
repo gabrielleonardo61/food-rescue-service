@@ -47,6 +47,7 @@ dependencies:
   intl: ^0.20.3
   flutter_polyline_points: ^3.1.0
   geocoding: ^5.0.1
+  flutter_background_service: ^5.1.0
 
 dev_dependencies:
   flutter_test:

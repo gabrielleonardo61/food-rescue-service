@@ -3,8 +3,10 @@ import 'package:foodrescue/auth/auth_repository.dart';
 import 'package:foodrescue/auth/auth_state.dart';
 import 'package:foodrescue/auth/session.dart';
 import 'package:foodrescue/auth/session_storage.dart';
+import 'package:foodrescue/core/format.dart';
 import 'package:foodrescue/core/lokasi.dart';
 import 'package:foodrescue/screens/customer/customer_home_screen.dart';
+import 'package:foodrescue/screens/customer/dampak_screen.dart';
 import 'package:foodrescue/screens/driver/driver_stats_screen.dart';
 import 'package:foodrescue/screens/merchant/merchant_surplus_screen.dart';
 import 'package:foodrescue/screens/pendaftaran_screen.dart';
@@ -19,6 +21,37 @@ void layarTinggi(WidgetTester tester) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 }
+
+/// Isi GET /customer/dampak: 30 hari sampai 8 Desember 2026; [hari] berisi
+/// (porsi, gram) per tanggal, hari lain 0.
+Map<String, dynamic> dampakJson({
+  int totalPorsi = 0,
+  int totalGram = 0,
+  bool adaTanpaBerat = false,
+  Map<String, (int, int)> hari = const {},
+}) {
+  Map<String, Object> isi(String t) => {
+    'tanggal': t,
+    'porsi': hari[t]?.$1 ?? 0,
+    'gram': hari[t]?.$2 ?? 0,
+  };
+  return {
+    'total_porsi': totalPorsi,
+    'total_gram': totalGram,
+    'ada_tanpa_berat': adaTanpaBerat,
+    'tren': [
+      // DateTime.utc menggeser hari negatif ke bulan sebelumnya: 8 - 29 = 9 Nov.
+      for (var i = 29; i >= 0; i--)
+        isi(tanggalIso(DateTime.utc(2026, 12, 8 - i))),
+    ],
+  };
+}
+
+/// pola GET /merchant/surplus: satu catatan per hari mulai 1 November 2026.
+List<Map<String, Object>> polaSurplus(List<int> surplus) => [
+  for (final (i, n) in surplus.indexed)
+    {'tanggal': tanggalIso(DateTime.utc(2026, 11, 1 + i)), 'surplus': n},
+];
 
 void main() {
   testWidgets('statistik driver dibaca dari server', (tester) async {
@@ -124,6 +157,128 @@ void main() {
     expect(find.text('Izinkan lokasi untuk melihat Terdekat'), findsNothing);
   });
 
+  testWidgets('dampak customer: total, keterangan tanpa berat, dan tren', (
+    tester,
+  ) async {
+    layarTinggi(tester);
+    final semantik = tester.ensureSemantics();
+    final diminta = <String>[];
+    final api = apiPalsu((r) async {
+      diminta.add(r.url.path);
+      return balas(
+        dampakJson(
+          totalPorsi: 7, // 2 porsi lebih lama dari 30 hari: hanya di total
+          totalGram: 2400,
+          adaTanpaBerat: true,
+          hari: {'2026-12-01': (3, 1200), '2026-12-08': (2, 0)},
+        ),
+      );
+    });
+
+    await pasang(tester, api, const DampakScreen());
+
+    expect(diminta, ['/customer/dampak']);
+    expect(
+      find.text('Anda sudah menyelamatkan 7 porsi makanan dari terbuang.'),
+      findsOneWidget,
+    );
+    expect(find.text('7'), findsOneWidget);
+    expect(find.text('2,4 kg'), findsOneWidget);
+    expect(find.textContaining('belum punya data berat'), findsOneWidget);
+    expect(find.text('Tertinggi 3 porsi'), findsOneWidget);
+    expect(find.text('Tertinggi 1,2 kg'), findsOneWidget);
+    expect(find.text('9 Nov'), findsNWidgets(2)); // tanggal awal dua grafik
+    expect(find.text('8 Des'), findsNWidgets(2));
+    expect(find.byTooltip('1 Des: 3 porsi'), findsOneWidget);
+    expect(find.byTooltip('8 Des: 0,0 kg'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Porsi per hari, 30 hari terakhir: total 5 porsi, tertinggi 3 porsi',
+      ),
+      findsOneWidget,
+    );
+    // Tinggi batang relatif terhadap hari tertinggi: porsi lalu berat.
+    final tinggi = tester
+        .widgetList<FractionallySizedBox>(find.byType(FractionallySizedBox))
+        .map((b) => b.heightFactor)
+        .toList();
+    expect(tinggi, [
+      ...List.filled(22, 0.0), 1.0, ...List.filled(6, 0.0), 2 / 3, //
+      ...List.filled(22, 0.0), 1.0, ...List.filled(7, 0.0),
+    ]);
+    expect(find.textContaining('poin'), findsNothing);
+    semantik.dispose();
+  });
+
+  testWidgets('dampak customer baru tanpa pesanan selesai', (tester) async {
+    layarTinggi(tester);
+    await pasang(
+      tester,
+      apiPalsu((r) async => balas(dampakJson())),
+      const DampakScreen(),
+    );
+
+    expect(
+      find.text(
+        'Belum ada makanan yang Anda selamatkan. Setiap pesanan yang '
+        'selesai akan tercatat di sini.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('0,0 kg'), findsOneWidget);
+    expect(find.text('Belum ada dalam 30 hari terakhir.'), findsNWidgets(2));
+    expect(find.byType(FractionallySizedBox), findsNothing);
+    expect(find.textContaining('belum punya data berat'), findsNothing);
+  });
+
+  testWidgets('dampak di layar HP sempit tanpa teks meluap', (tester) async {
+    tester.view.physicalSize = const Size(960, 2400); // 320 x 800 dp
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final dampak = dampakJson(
+      totalPorsi: 123456,
+      totalGram: 98765432,
+      adaTanpaBerat: true,
+      hari: {'2026-12-01': (999, 1234567)},
+    );
+
+    await pasang(
+      tester,
+      apiPalsu((r) async => balas(dampak)),
+      const DampakScreen(),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Tertinggi 1234,6 kg'), findsOneWidget);
+  });
+
+  testWidgets('tombol Dampak saya di beranda membuka layar dampak', (
+    tester,
+  ) async {
+    final diminta = <String>[];
+    final api = apiPalsu((r) async {
+      diminta.add(r.url.path);
+      return balas(
+        r.url.path == '/customer/dampak'
+            ? dampakJson(totalPorsi: 4)
+            : {
+                'diskon_terbesar': [],
+                'segera_berakhir': [],
+                'terdekat': [],
+                'untukmu': [],
+              },
+      );
+    });
+    await pasang(tester, api, const CustomerHomeScreen());
+
+    await tester.tap(find.byTooltip('Dampak saya'));
+    await tester.pumpAndSettle();
+
+    expect(diminta, ['/beranda', '/customer/dampak']);
+    expect(find.text('Dampak Saya'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+  });
+
   testWidgets('analisis surplus dibaca dari server', (tester) async {
     layarTinggi(tester);
     final api = apiPalsu(
@@ -135,6 +290,7 @@ void main() {
           'rata_rata_surplus': 2.4,
           'jumlah_hari_tercatat': 7,
           'rekomendasi_produksi': 8,
+          'pola': polaSurplus([2, 3, 0, 4, 1, 5, 2]),
         },
         {
           'food_item_id': 2,
@@ -143,6 +299,7 @@ void main() {
           'rata_rata_surplus': 1,
           'jumlah_hari_tercatat': 3,
           'rekomendasi_produksi': null,
+          'pola': polaSurplus([0, 1, 2]),
         },
       ]),
     );
@@ -171,6 +328,65 @@ void main() {
     );
 
     expect(find.textContaining('Belum ada catatan produksi'), findsOneWidget);
+  });
+
+  testWidgets('pola surplus per tanggal tampil sebagai grafik di tiap menu', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 6000); // 320 dp: HP sempit
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final semantik = tester.ensureSemantics();
+    final api = apiPalsu(
+      (r) async => balas([
+        {
+          'food_item_id': 1,
+          'nama_menu': 'Roti',
+          'total_surplus': 17,
+          'rata_rata_surplus': 2.4,
+          'jumlah_hari_tercatat': 7,
+          'rekomendasi_produksi': 8,
+          'pola': polaSurplus([2, 3, 0, 4, 1, 5, 2]),
+        },
+        {
+          'food_item_id': 2,
+          'nama_menu': 'Es Teh',
+          'total_surplus': 0,
+          'rata_rata_surplus': 0,
+          'jumlah_hari_tercatat': 3,
+          'rekomendasi_produksi': null,
+          'pola': polaSurplus([0, 0, 0]),
+        },
+      ]),
+    );
+
+    await pasang(tester, api, const MerchantSurplusScreen());
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.bySemanticsLabel(
+        'Surplus per tanggal, 7 catatan terakhir: total 17 porsi, '
+        'tertinggi 5 porsi',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Tertinggi 5 porsi'), findsOneWidget);
+    expect(find.text('1 Nov'), findsOneWidget); // hanya grafik Roti
+    expect(find.text('7 Nov'), findsOneWidget);
+    expect(find.byTooltip('6 Nov: 5 porsi'), findsOneWidget);
+    expect(find.byTooltip('3 Nov: 0 porsi'), findsOneWidget);
+    // Urutan dari server dipertahankan; tinggi relatif terhadap surplus tertinggi.
+    expect(
+      tester
+          .widgetList<FractionallySizedBox>(find.byType(FractionallySizedBox))
+          .map((b) => b.heightFactor),
+      [2 / 5, 3 / 5, 0, 4 / 5, 1 / 5, 1, 2 / 5],
+    );
+    expect(
+      find.text('Tidak ada surplus pada 3 catatan terakhir.'),
+      findsOneWidget,
+    );
+    semantik.dispose();
   });
 
   testWidgets('alasan penolakan dibaca dari server dan sesi usang diperbarui', (

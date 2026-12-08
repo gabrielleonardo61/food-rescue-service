@@ -11,14 +11,14 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-from api.main import app  # noqa: E402
-from database import connection  # noqa: E402
-from services import auth_service, lokasi_service, poin_service  # noqa: E402
-from services.daily_record_service import add_daily_record  # noqa: E402
-from services.db_utils import transaction  # noqa: E402
-from services.food_item_service import add_food_item  # noqa: E402
+from api.main import app
+from database import connection
+from services import auth_service, lokasi_service, poin_service
+from services.daily_record_service import add_daily_record
+from services.db_utils import transaction
+from services.food_item_service import add_food_item
 
 SECRET = "rahasia-uji-yang-cukup-panjang-untuk-hs256-123456"
 RUTE = {
@@ -363,6 +363,7 @@ def test_tidak_ada_poin_di_respons_mana_pun(client):
         isi("/merchant/lokasi", toko),
         isi("/merchant/surplus", toko),
         isi("/beranda", budi, **LOKASI_CUSTOMER),
+        isi("/customer/dampak", budi),
         isi("/pendaftaran/status", dedi),
         isi("/driver/statistik", dedi),
         isi("/driver/tawaran", dedi),
@@ -460,6 +461,8 @@ def test_online_posisi_berkala_lalu_offline(client):
     assert online.json() == {"message": "Anda online.", "terkunci_detik": None}
     lokasi = lokasi_service.get_lokasi(3)  # Dedi
     assert (lokasi["lat"], lokasi["lng"]) == (-6.3, 106.9)
+    # Status dibaca aplikasi saat dibuka ulang atau login lagi, walau posisi lama.
+    assert client.get("/driver/status", headers=dedi).json() == {"online": True}
 
     respons = client.put(
         "/driver/posisi", headers=dedi, json={"lat": -6.31, "lng": 106.91}
@@ -477,12 +480,32 @@ def test_online_posisi_berkala_lalu_offline(client):
     assert offline.status_code == 200
     assert offline.json() == {"message": "Anda offline.", "terkunci_detik": None}
     assert lokasi_service.get_lokasi(3) is None
+    assert client.get("/driver/status", headers=dedi).json() == {"online": False}
     # Posisi berkala tidak bisa menyalakan lagi driver yang sudah offline.
     ditolak = client.put(
         "/driver/posisi", headers=dedi, json={"lat": -6.3, "lng": 106.9}
     )
     assert ditolak.status_code == 400 and "sedang offline" in ditolak.json()["detail"]
     assert lokasi_service.get_lokasi(3) is None
+
+
+def test_driver_tiba_di_merchant(client):
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
+    )
+    di_toko = {"lat": -6.20, "lng": 106.80}  # titik toko di fixture
+    tanpa_tugas = client.post("/driver/tiba", headers=dedi, json=di_toko)
+    assert tanpa_tugas.status_code == 400
+    assert "tidak sedang menuju" in tanpa_tugas.json()["detail"]
+
+    order_id = pesan_antar(client, budi)
+    konfirmasi(client, toko, order_id)
+    tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
+    client.post(f"/driver/tawaran/{tawaran_id}/terima", headers=dedi)
+    jauh = client.post("/driver/tiba", headers=dedi, json=LOKASI_CUSTOMER)
+    assert jauh.status_code == 400 and "belum sampai" in jauh.json()["detail"]
+    tiba = client.post("/driver/tiba", headers=dedi, json=di_toko)
+    assert tiba.json() == {"message": "Merchant sudah dikabari."}
 
 
 def test_tekan_keenam_mengunci_online_offline_5_menit(client):
@@ -667,6 +690,14 @@ def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
     untuk_customer = [
         ("GET", "/ongkir", {"params": {"listing_id": 1, **LOKASI_CUSTOMER}}),
         ("GET", "/beranda", {}),
+        ("GET", "/customer/alamat", {}),
+        (
+            "POST",
+            "/customer/alamat",
+            {"json": {**LOKASI_CUSTOMER, "nama": "Rumah", "alamat": "Jl. X"}},
+        ),
+        ("DELETE", "/customer/alamat/1", {}),
+        ("GET", "/customer/dampak", {}),
     ]
     untuk_driver = [
         ("GET", "/driver/tawaran", {}),
@@ -674,7 +705,10 @@ def test_endpoint_peran2_hanya_untuk_role_dan_akun_diterima(client):
         ("PUT", "/driver/posisi", {"json": LOKASI_CUSTOMER}),
         ("POST", "/driver/online", {"json": LOKASI_CUSTOMER}),
         ("POST", "/driver/offline", {}),
+        ("GET", "/driver/status", {}),
+        ("POST", "/driver/tiba", {"json": LOKASI_CUSTOMER}),
         ("GET", "/driver/rute", {}),
+        ("GET", "/driver/navigasi", {"params": LOKASI_CUSTOMER}),
         ("GET", "/driver/statistik", {}),
     ]
     untuk_merchant = [
@@ -733,6 +767,84 @@ def test_statistik_driver_setelah_antar_selesai(client):
     ]
 
 
+def test_dampak_customer_bertambah_setelah_pesanan_ambil_selesai(client):
+    budi, toko = masuk(client, "budi@t.id"), masuk(client, "toko@t.id")
+    order_id = client.post(
+        "/pesanan", headers=budi, json={"listing_id": buat_listing(client), "jumlah": 2}
+    ).json()["id"]
+    konfirmasi(client, toko, order_id)
+    sebelum = client.get("/customer/dampak", headers=budi).json()
+    assert sebelum["total_porsi"] == 0 and len(sebelum["tren"]) == 30
+
+    kode = client.get("/pesanan", headers=budi).json()[0]["pickup_code"]
+    client.post("/merchant/pesanan/verifikasi", headers=toko, json={"kode": kode})
+
+    isi = client.get("/customer/dampak", headers=budi).json()
+    # Roti di fixture tanpa berat: porsinya dihitung, beratnya tidak.
+    assert (isi["total_porsi"], isi["total_gram"], isi["ada_tanpa_berat"]) == (
+        2,
+        0,
+        True,
+    )
+    assert isi["tren"][-1] == {
+        "tanggal": datetime.now().date().isoformat(),
+        "porsi": 2,
+        "gram": 0,
+    }
+
+
+def test_navigasi_driver_ke_merchant_lalu_ke_titik_antar(client, monkeypatch):
+    budi, toko, dedi = (
+        masuk(client, e) for e in ("budi@t.id", "toko@t.id", "dedi@t.id")
+    )
+    posisi = {"lat": -6.22, "lng": 106.81}
+    diminta = []
+    rute = {
+        "jarak_meter": 900,
+        "durasi_detik": 180,
+        "langkah": [{"instruksi": "Belok kiri", "jarak_meter": 900, "polyline": "a"}],
+    }
+
+    def hitung_navigasi(asal, tujuan):
+        diminta.append((asal, tujuan))
+        return rute
+
+    monkeypatch.setattr(lokasi_service, "hitung_navigasi", hitung_navigasi)
+
+    def navigasi(params=posisi):
+        return client.get("/driver/navigasi", headers=dedi, params=params)
+
+    assert navigasi().json() is None  # belum ada tugas
+    assert diminta == []
+
+    order_id = pesan_antar(client, budi)
+    konfirmasi(client, toko, order_id)
+    tawaran_id = client.get("/driver/tawaran", headers=dedi).json()["id"]
+    client.post(f"/driver/tawaran/{tawaran_id}/terima", headers=dedi)
+    assert navigasi().json() == {"status": "ke_merchant", **rute}
+    assert diminta[-1] == ((-6.22, 106.81), (-6.20, 106.80))  # posisi -> toko
+
+    kode = client.get("/driver/tugas", headers=dedi).json()["pickup_code"]
+    client.post("/merchant/pesanan/verifikasi", headers=toko, json={"kode": kode})
+    assert navigasi().json()["status"] == "ke_customer"
+    assert diminta[-1] == ((-6.22, 106.81), (-6.25, 106.82))  # posisi -> titik antar
+
+    for error in (
+        RuntimeError("tanpa key"),
+        lokasi_service.GoogleGagalSementara("Backend Error"),
+        lokasi_service.requests.ConnectionError("putus"),
+    ):
+
+        def gagal(asal, tujuan, error=error):
+            raise error
+
+        monkeypatch.setattr(lokasi_service, "hitung_navigasi", gagal)
+        respons = navigasi()
+        assert respons.status_code == 503, error
+        assert respons.json()["detail"] == "Rute belum bisa dihitung."
+    assert navigasi({"lat": 95, "lng": 0}).status_code == 422
+
+
 def test_beranda_terdekat_hanya_dengan_lokasi_yang_tidak_disimpan(client):
     listing_id = buat_listing(client)
     budi = masuk(client, "budi@t.id")
@@ -784,6 +896,10 @@ def test_analisis_surplus_hanya_menu_milik_merchant(client):
             "jumlah_hari_tercatat": 7,
             # rata-rata terjual 53/7 x 1,1 = 8,33 -> 8
             "rekomendasi_produksi": 8,
+            "pola": [
+                {"tanggal": f"2026-11-0{i + 1}", "surplus": surplus}
+                for i, surplus in enumerate([2, 3, 0, 4, 1, 5, 2])
+            ],
         },
         {
             "food_item_id": kopi,
@@ -792,7 +908,27 @@ def test_analisis_surplus_hanya_menu_milik_merchant(client):
             "rata_rata_surplus": 1.0,
             "jumlah_hari_tercatat": 3,
             "rekomendasi_produksi": None,  # kurang dari 7 hari
+            "pola": [
+                {"tanggal": "2026-11-01", "surplus": 0},
+                {"tanggal": "2026-11-02", "surplus": 1},
+                {"tanggal": "2026-11-03", "surplus": 2},
+            ],
         },
+    ]
+
+
+def test_pola_surplus_hanya_30_catatan_terakhir_terlama_dulu(client):
+    toko = masuk(client, "toko@t.id")
+    awal = date(2026, 10, 1)
+    # Dicatat dari tanggal terbaru: urutan menyimpan tidak boleh memengaruhi grafik.
+    for i in reversed(range(31)):
+        add_daily_record(1, 1, (awal + timedelta(days=i)).isoformat(), 40, i)
+
+    pola = client.get("/merchant/surplus", headers=toko).json()[0]["pola"]
+
+    assert pola == [  # 1 Oktober (catatan ke-31 dari belakang) tidak ikut
+        {"tanggal": (awal + timedelta(days=i)).isoformat(), "surplus": 40 - i}
+        for i in range(1, 31)
     ]
 
 
@@ -830,3 +966,58 @@ def test_status_pendaftaran_alasan_tetap_ada_setelah_login_ulang(client):
         "alasan": [],
     }
     assert client.get("/pendaftaran/status").status_code == 401
+
+
+# --- alamat tersimpan customer --------------------------------------------
+
+
+def test_alamat_tersimpan_paling_banyak_5_dan_hanya_milik_sendiri(client):
+    budi = masuk(client, "budi@t.id")
+    auth_service.register("Sari", "sari@t.id", "rahasia123", "customer")
+    sari = masuk(client, "sari@t.id")
+    assert client.get("/customer/alamat", headers=budi).json() == []
+
+    def simpan(h, nama):
+        isi = {**LOKASI_CUSTOMER, "nama": nama, "alamat": f"Jl. {nama}"}
+        return client.post("/customer/alamat", headers=h, json=isi)
+
+    ids = [simpan(budi, f"Alamat {i}").json()["id"] for i in range(5)]
+    keenam = simpan(budi, "Kantor")
+    assert keenam.status_code == 400
+    assert keenam.json()["detail"] == "Alamat tersimpan sudah 5. Hapus salah satu dulu."
+    daftar = client.get("/customer/alamat", headers=budi).json()
+    assert [a["id"] for a in daftar] == ids[::-1]  # terbaru dulu
+    assert daftar[0] == {
+        "id": ids[4],
+        "nama": "Alamat 4",
+        "alamat": "Jl. Alamat 4",
+        **LOKASI_CUSTOMER,
+    }
+
+    # Batasnya per customer; alamat customer lain tidak terlihat dan tak bisa dihapus.
+    assert simpan(sari, "Rumah").status_code == 200
+    milik_sari = client.get("/customer/alamat", headers=sari).json()
+    assert [a["nama"] for a in milik_sari] == ["Rumah"]
+    assert client.delete(f"/customer/alamat/{ids[0]}", headers=sari).status_code == 404
+    assert len(client.get("/customer/alamat", headers=budi).json()) == 5
+
+    assert client.delete(f"/customer/alamat/{ids[0]}", headers=budi).status_code == 200
+    assert client.delete(f"/customer/alamat/{ids[0]}", headers=budi).status_code == 404
+    assert simpan(budi, "Kantor").status_code == 200  # ada tempat lagi
+
+
+def test_alamat_tersimpan_menolak_isian_tidak_sah(client):
+    budi = masuk(client, "budi@t.id")
+
+    def simpan(**ubah):
+        isi = {**LOKASI_CUSTOMER, "nama": "Rumah", "alamat": "Jl. X", **ubah}
+        return client.post("/customer/alamat", headers=budi, json=isi)
+
+    assert simpan(nama="   ").status_code == 400
+    assert simpan(alamat="").status_code == 400
+    assert simpan(nama="x" * 31).status_code == 422
+    assert simpan(lat=95).status_code == 422
+    assert simpan(nama="  Kos  ").json()["nama"] == "Kos"
+    assert [a["nama"] for a in client.get("/customer/alamat", headers=budi).json()] == [
+        "Kos"
+    ]

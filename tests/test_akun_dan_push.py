@@ -28,7 +28,6 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(connection, "DB_PATH", str(tmp_path / "test.db"))
     connection.init_db()
     monkeypatch.setenv("FOODRESCUE_JWT_SECRET", SECRET)
-    return None
 
 
 # --- token -------------------------------------------------------------------
@@ -317,6 +316,20 @@ def test_error_di_satu_hp_tidak_menghentikan_yang_lain(db, monkeypatch):
     assert "rusak" in perangkat_service.get_tokens(
         a.id
     )  # error jaringan: token dipertahankan
+
+
+def test_push_dikirim_ke_fid_bukan_token(monkeypatch):
+    from firebase_admin import messaging
+
+    terkirim = []
+    monkeypatch.setattr(notifikasi_service, "_inisialisasi", lambda: None)
+    monkeypatch.setattr(
+        messaging, "send", lambda pesan, app=None: terkirim.append(pesan)
+    )
+
+    assert notifikasi_service._kirim_satu("fid-1", "Judul", "Isi", {"jenis": "x"})
+    # Aplikasi mendaftar lewat register()/onRegistered, jadi yang tersimpan FID.
+    assert (terkirim[0].fid, terkirim[0].token) == ("fid-1", None)
 
 
 def test_tanpa_kunci_firebase_push_dilewati(db, monkeypatch, caplog):

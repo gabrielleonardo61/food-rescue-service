@@ -42,11 +42,15 @@ def pemesan(conn, order_id):
     ).fetchone()[0]
 
 
+# Posisi saat menekan Online, dekat toko demo di Gambir.
+POSISI_DRIVER = {
+    "driver1@demo.com": (-6.1865, 106.8230),
+    "driver2@demo.com": (-6.1700, 106.8400),
+}
+
+
 def driver_online(conn, email):
-    lokasi = lokasi_service.get_lokasi(user_id(conn, email), conn)
-    lokasi_service.simpan_lokasi(
-        user_id(conn, email), lokasi["lat"], lokasi["lng"], conn
-    )
+    lokasi_service.simpan_lokasi(user_id(conn, email), *POSISI_DRIVER[email], conn)
 
 
 def test_seed_gagal_di_tengah_tidak_meninggalkan_data(tmp_path, monkeypatch):
@@ -105,6 +109,8 @@ def test_seed_tidak_memanggil_google_sebelum_driver_online(db_seed, monkeypatch)
     monkeypatch.setattr(
         lokasi_service, "hitung_rute", lambda titik: dipanggil.append(titik) or RUTE
     )
+    for email in POSISI_DRIVER:  # driver demo mulai offline
+        assert lokasi_service.get_lokasi(user_id(db_seed, email), db_seed) is None
     assert tawaran_untuk(user_id(db_seed, "driver1@demo.com"), db_seed) is None
     assert dipanggil == []
 
@@ -128,6 +134,12 @@ def test_seed_reset_bisa_diulang_setelah_ada_tawaran(db_seed, monkeypatch):
     monkeypatch.setattr(lokasi_service, "hitung_rute", lambda titik: RUTE)
     driver_online(db_seed, "driver1@demo.com")
     assert tawaran_untuk(user_id(db_seed, "driver1@demo.com"), db_seed)
+    db_seed.execute(
+        "INSERT INTO alamat_customer (customer_id, nama, alamat, lat, lng, waktu) "
+        "VALUES (?, 'Rumah', 'Jl. X', -6.2, 106.8, '2026-12-07T10:00:00')",
+        (user_id(db_seed, "customer1@demo.com"),),
+    )
+    db_seed.commit()
 
     seed.run(reset=True)
     seed.run(reset=True)
@@ -142,17 +154,19 @@ def test_seed_reset_bisa_diulang_setelah_ada_tawaran(db_seed, monkeypatch):
             "tawaran",
             "pendaftaran",
             "perangkat",
+            "alamat_customer",
         ]
     }
     assert jumlah == {
         "users": 6,
         "orders": 8,
         "riwayat_poin": 4,
-        "lokasi_user": 3,
+        "lokasi_user": 1,
         "riwayat_lokasi_toko": 1,
         "tawaran": 0,
         "pendaftaran": 4,
         "perangkat": 0,
+        "alamat_customer": 0,
     }
 
 

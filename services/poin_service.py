@@ -21,7 +21,6 @@ _log = logging.getLogger(__name__)
 
 _POIN_AWAL = 100  # sekaligus batas atas; poin = 100 + SUM(riwayat_poin.perubahan)
 _DURASI_TAWARAN = timedelta(seconds=30)
-_BATAS_ONLINE = timedelta(minutes=2)  # driver online jika posisinya baru diperbarui
 _BATAS_TANPA_DRIVER = timedelta(minutes=5)  # sejak merchant konfirmasi, lalu batal
 _BATAS_TANPA_JAWABAN = timedelta(minutes=5)  # customer diam setelah driver batal
 _JEDA_SALAH_PENCET = timedelta(minutes=5)  # customer batal sejak driver ditugaskan
@@ -390,7 +389,7 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
         ).fetchall()
         # Dibaca sekali per putaran, bukan per order: driver yang bisa ditawari dan
         # pasangan order-driver yang pernah ditawarkan (status apa pun).
-        drivers = _driver_tersedia(conn, sekarang)
+        drivers = _driver_tersedia(conn)
         pernah = {
             (row[0], row[1])
             for row in conn.execute(
@@ -561,24 +560,24 @@ def _hukum_driver_telat(conn: sqlite3.Connection, sekarang: datetime) -> None:
             catat_poin(conn, order["driver_id"], "driver_telat", order["id"])
 
 
-def _driver_tersedia(conn: sqlite3.Connection, sekarang: datetime) -> list[sqlite3.Row]:
+def _driver_tersedia(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Driver diterima dan online yang tidak membawa order dan tidak sedang ditawari.
+
+    Online = punya baris lokasi_user (tombol Online), walau posisinya lama: status
+    hanya berubah lewat tombol Online/Offline, bukan karena HP ditutup.
 
     Poin tertinggi didahulukan; jika sama, yang paling lama tidak mendapat order.
     """
-    return conn.execute(
-        f"""SELECT u.id, ld.lat, ld.lng
+    return conn.execute(f"""SELECT u.id, ld.lat, ld.lng
             FROM users u JOIN lokasi_user ld ON ld.user_id = u.id
-            WHERE u.role = 'driver' AND ld.waktu >= ?
+            WHERE u.role = 'driver'
               AND {pendaftaran_service.status_terakhir_sql("u.id")} = 'diterima'
               AND u.id NOT IN (SELECT driver_id FROM orders
                                WHERE status IN ('ditugaskan', 'diantar'))
               AND u.id NOT IN (SELECT driver_id FROM tawaran WHERE status = 'aktif')
             ORDER BY {_poin_sql("u.id")} DESC,
                      (SELECT MAX(waktu_ditugaskan) FROM orders WHERE driver_id = u.id),
-                     u.id""",
-        (_teks(sekarang - _BATAS_ONLINE),),
-    ).fetchall()
+                     u.id""").fetchall()
 
 
 def _driver_terbaik(

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'auth/auth_state.dart';
 import 'auth/session.dart';
 import 'screens/customer/customer_home_screen.dart';
+import 'screens/customer/dampak_screen.dart';
 import 'screens/customer/driver_batal_screen.dart';
 import 'screens/customer/pesan_screen.dart';
 import 'screens/customer/pesanan_screen.dart';
@@ -138,6 +139,10 @@ GoRouter createRouter(AuthState auth) => GoRouter(
               builder: (context, state) => DriverBatalScreen(
                 pesananId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
               ),
+            ),
+            GoRoute(
+              path: 'dampak',
+              builder: (context, state) => const DampakScreen(),
             ),
           ],
         ),

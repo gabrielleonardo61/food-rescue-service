@@ -1,12 +1,16 @@
-"""Endpoint Peran 2: tawaran, posisi, rute, dan statistik driver; ongkir dan beranda
-customer; lokasi toko dan analisis surplus merchant; status pendaftaran.
+"""Endpoint Peran 2: tawaran, posisi, rute, dan statistik driver; ongkir, beranda,
+alamat tersimpan, dan dampak customer; lokasi toko dan analisis surplus merchant;
+status pendaftaran.
 
 Tanpa poin: Poin Pengantaran tertutup, jadi tidak ada di respons mana pun.
 """
 
+import logging
 from typing import Annotated
 
+import requests
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import Field
 
 from api.auth import (
     get_current_customer,
@@ -17,9 +21,12 @@ from api.auth import (
 from api.skema import LokasiIn
 from api.umum import jalankan
 from services import (
+    alamat_service,
     beranda_service,
+    dampak_service,
     lokasi_service,
     ongkir_service,
+    order_service,
     pendaftaran_service,
     poin_service,
     recommendation_service,
@@ -28,10 +35,17 @@ from services import (
 )
 
 router = APIRouter(tags=["Peran 2"])
+_log = logging.getLogger(__name__)
+_POLA_TERAKHIR = 30  # batang yang masih terbaca di grafik layar HP
 
 
 class LokasiTokoIn(LokasiIn):
     alamat: str
+
+
+class AlamatIn(LokasiIn):
+    nama: str = Field(max_length=30)
+    alamat: str = Field(max_length=300)
 
 
 @router.get("/driver/tawaran")
@@ -51,10 +65,28 @@ def lewati_tawaran(tawaran_id: int, user=Depends(get_current_driver)):
 
 @router.put("/driver/posisi")
 def simpan_posisi(data: LokasiIn, user=Depends(get_current_driver)):
-    """Posisi GPS terbaru selama online (tiap 30 detik); driver dianggap online 2 menit
-    sejak dikirim. Ditolak (400) jika driver sedang offline: pakai /driver/online."""
+    """Posisi GPS terbaru selama online (tiap 30 detik, juga dari layanan latar
+    belakang aplikasi). Driver tetap online walau posisi berhenti dikirim; ditolak (400)
+    jika driver sedang offline: pakai /driver/online."""
     jalankan(lokasi_service.perbarui_posisi, user.id, data.lat, data.lng)
     return {"message": "Posisi disimpan."}
+
+
+@router.get("/driver/status")
+def status_driver(user=Depends(get_current_driver)):
+    """Online sejak tombol Online sampai tombol Offline, walau HP ditutup atau driver
+    keluar akun. Aplikasi membacanya saat dibuka, jadi tidak perlu menekan Online lagi.
+    """
+    return {"online": lokasi_service.get_lokasi(user.id) is not None}
+
+
+@router.post("/driver/tiba")
+def tiba_di_merchant(data: LokasiIn, user=Depends(get_current_driver)):
+    """Driver sampai di merchant (dalam 20 m dari titik toko): merchant mendapat
+    notifikasi, sekali per pesanan. 400 jika tidak sedang menuju merchant atau belum
+    sampai."""
+    jalankan(order_service.lapor_tiba, user.id, data.lat, data.lng)
+    return {"message": "Merchant sudah dikabari."}
 
 
 @router.post("/driver/online")
@@ -91,6 +123,36 @@ def _catat_ganti_status(driver_id: int) -> int | None:
 def rute_tugas(user=Depends(get_current_driver)):
     """Rute tugas yang sedang dibawa untuk peta navigasi, atau null."""
     return poin_service.get_rute_tugas(user.id)
+
+
+@router.get("/driver/navigasi")
+def navigasi(
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lng: Annotated[float, Query(ge=-180, le=180)],
+    user=Depends(get_current_driver),
+):
+    """Rute tercepat saat ini (memperhitungkan kemacetan) dari posisi driver ke tujuan
+    tugasnya, dengan petunjuk belokan: merchant selama status ke_merchant, titik antar
+    selama ke_customer. null tanpa tugas; 503 jika rute belum bisa dihitung.
+
+    Dipanggil aplikasi saat tugas mulai, saat tujuan berganti, dan saat driver keluar
+    jalur. Batas waktu ke merchant tetap memakai rute saat order ditawarkan.
+    """
+    tugas = poin_service.get_rute_tugas(user.id)
+    if tugas is None:
+        return None
+    ke_merchant = tugas["status"] == "ke_merchant"
+    tujuan = tugas["titik"]["merchant" if ke_merchant else "customer"]
+    try:
+        rute = lokasi_service.hitung_navigasi(
+            (lat, lng), (tujuan["lat"], tujuan["lng"])
+        )
+    except (RuntimeError, ValueError, requests.RequestException) as error:
+        _log.warning("Navigasi driver %s gagal: %s", user.id, error)
+        raise HTTPException(
+            status_code=503, detail="Rute belum bisa dihitung."
+        ) from error
+    return {"status": tugas["status"], **rute}
 
 
 @router.get("/driver/statistik")
@@ -140,6 +202,40 @@ def perkiraan_ongkir(
     return {"jarak_meter": hasil["jarak_meter"], "ongkir": hasil["ongkir"]}
 
 
+@router.get("/customer/alamat")
+def alamat_tersimpan(user=Depends(get_current_customer)):
+    """Alamat tersimpan untuk pesanan antar (id, nama, alamat, lat, lng), terbaru
+    dulu; paling banyak 5."""
+    return alamat_service.daftar_alamat(user.id)
+
+
+@router.post("/customer/alamat")
+def simpan_alamat(data: AlamatIn, user=Depends(get_current_customer)):
+    """Simpan alamat antar bernama; 400 jika sudah 5 (hapus salah satu dulu)."""
+    return jalankan(
+        alamat_service.simpan_alamat,
+        user.id,
+        data.nama,
+        data.alamat,
+        data.lat,
+        data.lng,
+    )
+
+
+@router.delete("/customer/alamat/{alamat_id}")
+def hapus_alamat(alamat_id: int, user=Depends(get_current_customer)):
+    if not alamat_service.hapus_alamat(user.id, alamat_id):
+        raise HTTPException(status_code=404, detail="Alamat tidak ditemukan.")
+    return {"message": "Alamat dihapus."}
+
+
+@router.get("/customer/dampak")
+def dampak_customer(user=Depends(get_current_customer)):
+    """Food Impact Tracker: total_porsi dan total_gram dari pesanan selesai sejak awal,
+    ada_tanpa_berat, dan tren 30 hari (tanggal, porsi, gram; terlama dulu)."""
+    return dampak_service.get_dampak_customer(user.id)
+
+
 @router.get("/merchant/lokasi")
 def lokasi_toko(user=Depends(get_current_merchant)):
     """Alamat tulisan dan titik toko; lat/lng null jika titik belum diatur.
@@ -167,7 +263,8 @@ def pindah_toko(data: LokasiTokoIn, user=Depends(get_current_merchant)):
 def analisis_surplus(user=Depends(get_current_merchant)):
     """Surplus per menu milik merchant ini dari catatan produksi harian, terbesar dulu.
 
-    rekomendasi_produksi null jika menu itu tercatat kurang dari 7 hari.
+    rekomendasi_produksi null jika menu itu tercatat kurang dari 7 hari. pola:
+    surplus per tanggal tercatat (tanggal, surplus), 30 catatan terakhir, terlama dulu.
     """
     ranking = surplus_service.get_top_surplus_menus(user.id)
     hasil = []
@@ -176,6 +273,7 @@ def analisis_surplus(user=Depends(get_current_merchant)):
     ):
         food_item_id = int(food_item_id)  # numpy.int64 tidak bisa dijadikan JSON
         ringkasan = surplus_service.get_surplus_summary(food_item_id)
+        pola = surplus_service.get_pola_surplus(food_item_id).tail(_POLA_TERAKHIR)
         hasil.append(
             {
                 "food_item_id": food_item_id,
@@ -186,6 +284,10 @@ def analisis_surplus(user=Depends(get_current_merchant)):
                 "rekomendasi_produksi": (
                     recommendation_service.get_rekomendasi_produksi(food_item_id)
                 ),
+                "pola": [
+                    {"tanggal": tanggal, "surplus": int(surplus)}
+                    for tanggal, surplus in pola.itertuples(index=False)
+                ],
             }
         )
     return hasil
