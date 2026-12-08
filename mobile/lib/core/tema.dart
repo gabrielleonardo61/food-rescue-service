@@ -52,7 +52,7 @@ ThemeData buatTema() {
     onInverseSurface: const Color(0xFFFBEEEB),
     surfaceTint: Colors.transparent,
   );
-  final dasar = ThemeData(colorScheme: skema);
+  final dasar = ThemeData(colorScheme: skema, fontFamily: 'PlusJakartaSans');
   final teks = _teks(dasar.textTheme);
 
   return dasar.copyWith(
@@ -142,9 +142,9 @@ ThemeData buatTema() {
   );
 }
 
-// Ketebalan huruf menurut Design System. titleMedium dan bodyMedium sengaja
-// belum diubah: dropdown memakai titleMedium untuk nilai terpilih, dan
-// keduanya disetel bersama font Plus Jakarta Sans di Tahap 4.
+// Skala huruf Design System. Jarak antarhuruf bawaan Material (0,1-0,5)
+// terlalu renggang untuk Plus Jakarta Sans, jadi dibuat 0 seperti di desain.
+// titleMedium juga dipakai DropdownButtonFormField untuk nilai terpilih.
 TextTheme _teks(TextTheme t) => t.copyWith(
   displaySmall: t.displaySmall?.copyWith(
     fontSize: 32,
@@ -162,11 +162,35 @@ TextTheme _teks(TextTheme t) => t.copyWith(
     height: 28 / 20,
     fontWeight: FontWeight.w700,
   ),
-  labelLarge: t.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+  titleMedium: t.titleMedium?.copyWith(
+    fontSize: 16,
+    height: 24 / 16,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0,
+  ),
+  bodyLarge: t.bodyLarge?.copyWith(
+    fontSize: 16,
+    height: 24 / 16,
+    fontWeight: FontWeight.w400,
+    letterSpacing: 0,
+  ),
+  bodyMedium: t.bodyMedium?.copyWith(
+    fontSize: 14,
+    height: 20 / 14,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0,
+  ),
+  labelLarge: t.labelLarge?.copyWith(
+    fontSize: 14,
+    height: 20 / 14,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0,
+  ),
   labelSmall: t.labelSmall?.copyWith(
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w700,
+    letterSpacing: 0.2,
   ),
 );
 

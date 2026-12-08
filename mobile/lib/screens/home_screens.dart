@@ -6,14 +6,18 @@ import 'package:provider/provider.dart';
 import '../auth/auth_state.dart';
 import '../auth/session.dart';
 import '../core/api_client.dart';
+import '../widgets/intro_logo.dart';
 
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: CircularProgressIndicator()),
+    // Sama dengan bingkai terakhir intro logo, jadi peralihannya tidak bergeser.
+    return LatarLogo(
+      bawah: CircularProgressIndicator(
+        color: Theme.of(context).colorScheme.onPrimary,
+      ),
     );
   }
 }
@@ -23,37 +27,60 @@ class PublicHomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tema = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('FoodRescue')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (context.watch<AuthState>().pesanSesi case final pesan?) ...[
-                Text(pesan, textAlign: TextAlign.center),
-                const SizedBox(height: 12),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Nama aplikasi sudah dibacakan dari tulisan di bawahnya.
+                Image.asset(
+                  'assets/logo/logo.png',
+                  width: 96,
+                  height: 96,
+                  excludeFromSemantics: true,
+                ),
+                const SizedBox(height: 8),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      const TextSpan(text: 'Food'),
+                      TextSpan(
+                        text: 'Rescue',
+                        style: TextStyle(color: tema.colorScheme.primary),
+                      ),
+                    ],
+                  ),
+                  style: tema.textTheme.displaySmall,
+                ),
+                const SizedBox(height: 8),
+                if (context.watch<AuthState>().pesanSesi case final pesan?) ...[
+                  Text(pesan, textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                ],
+                const Text(
+                  'Selamatkan makanan surplus di sekitarmu.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: () => context.go('/login'),
+                  child: const Text('Masuk'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => context.go('/daftar'),
+                  child: const Text('Daftar sebagai customer'),
+                ),
+                TextButton(
+                  onPressed: () => context.go('/mitra'),
+                  child: const Text('Daftar merchant atau driver'),
+                ),
               ],
-              const Text(
-                'Selamatkan makanan surplus di sekitarmu.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () => context.go('/login'),
-                child: const Text('Masuk'),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => context.go('/daftar'),
-                child: const Text('Daftar sebagai customer'),
-              ),
-              TextButton(
-                onPressed: () => context.go('/mitra'),
-                child: const Text('Daftar merchant atau driver'),
-              ),
-            ],
+            ),
           ),
         ),
       ),

@@ -54,6 +54,12 @@ class _LoginScreenState extends State<LoginScreen> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
+            Image.asset(
+              'assets/logo/logo.png',
+              height: 72,
+              excludeFromSemantics: true,
+            ),
+            const SizedBox(height: 24),
             TextFormField(
               key: const Key('email'),
               controller: _email,
