@@ -8,6 +8,7 @@ class SurplusMenu {
     required this.totalSurplus,
     required this.rataRataSurplus,
     required this.jumlahHari,
+    required this.pola,
     this.rekomendasiProduksi,
   });
 
@@ -17,6 +18,10 @@ class SurplusMenu {
     rataRataSurplus: (json['rata_rata_surplus'] as num).toDouble(),
     jumlahHari: json['jumlah_hari_tercatat'] as int,
     rekomendasiProduksi: json['rekomendasi_produksi'] as int?,
+    pola: [
+      for (final hari in json['pola'] as List)
+        (DateTime.parse(hari['tanggal'] as String), hari['surplus'] as int),
+    ],
   );
 
   final String namaMenu;
@@ -26,6 +31,9 @@ class SurplusMenu {
 
   /// Porsi yang sebaiknya diproduksi; null jika menu tercatat kurang dari 7 hari.
   final int? rekomendasiProduksi;
+
+  /// (tanggal, surplus) per tanggal tercatat, 30 catatan terakhir, terlama dulu.
+  final List<(DateTime, int)> pola;
 }
 
 /// Urut dari surplus terbesar.

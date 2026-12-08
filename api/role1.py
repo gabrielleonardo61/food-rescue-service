@@ -1,23 +1,21 @@
-
 """Endpoint menu dan produksi untuk merchant (Peran 1)."""
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from api.auth import get_current_merchant
+from services.daily_record_service import (
+    add_daily_record,
+    get_daily_chart_data,
+    get_daily_records,
+    get_dashboard_summary,
+)
 from services.food_item_service import (
     add_food_item,
     deactivate_food_item,
     get_food_items,
     update_food_item,
 )
-from services.daily_record_service import (
-    add_daily_record,
-    get_daily_records,
-    get_dashboard_summary,
-    get_daily_chart_data,
-)
-
-from api.auth import get_current_merchant
 
 router = APIRouter(prefix="/merchant", tags=["Merchant - Peran 1"])
 

@@ -17,6 +17,11 @@ _FIELD_MASK = (
     "routes.distanceMeters,routes.duration,routes.legs.distanceMeters,"
     "routes.legs.duration,routes.legs.polyline.encodedPolyline"
 )
+_FIELD_MASK_NAVIGASI = (
+    "routes.distanceMeters,routes.duration,routes.legs.steps.distanceMeters,"
+    "routes.legs.steps.polyline.encodedPolyline,"
+    "routes.legs.steps.navigationInstruction.instructions"
+)
 
 
 class GoogleGagalSementara(ValueError):
@@ -221,41 +226,15 @@ def hitung_rute(titik: list[tuple[float, float]]) -> dict:
     Hasil: jarak_meter, durasi_detik, dan legs (per ruas: jarak_meter,
     durasi_detik, polyline). Butuh GOOGLE_MAPS_API_KEY dengan Routes API aktif.
     """
-    kunci = os.environ.get("GOOGLE_MAPS_API_KEY")
-    if not kunci:
-        raise RuntimeError(
-            "GOOGLE_MAPS_API_KEY belum diatur di .streamlit/secrets.toml."
-        )
-
-    def waypoint(lat_lng: tuple[float, float]) -> dict:
-        lat, lng = lat_lng
-        return {"location": {"latLng": {"latitude": lat, "longitude": lng}}}
-
     body = {
-        "origin": waypoint(titik[0]),
-        "destination": waypoint(titik[-1]),
+        "origin": _waypoint(titik[0]),
+        "destination": _waypoint(titik[-1]),
         "travelMode": "TWO_WHEELER",
     }
     if len(titik) > 2:
-        body["intermediates"] = [waypoint(t) for t in titik[1:-1]]
+        body["intermediates"] = [_waypoint(t) for t in titik[1:-1]]
 
-    respons = requests.post(
-        ROUTES_URL,
-        json=body,
-        headers={"X-Goog-Api-Key": kunci, "X-Goog-FieldMask": _FIELD_MASK},
-        timeout=10,
-    )
-    try:
-        data = respons.json()
-    except ValueError:
-        data = {}
-    if respons.status_code != 200 or not data.get("routes"):
-        pesan = data.get("error", {}).get("message", "rute tidak ditemukan")
-        sementara = respons.status_code == 429 or respons.status_code >= 500
-        error = GoogleGagalSementara if sementara else ValueError
-        raise error(f"Gagal menghitung rute: {pesan}")
-
-    rute = data["routes"][0]
+    rute = _minta_rute(body, _FIELD_MASK)
     return {
         "jarak_meter": rute.get("distanceMeters", 0),  # Google tidak mengirim nilai 0
         "durasi_detik": _detik(rute.get("duration", "0s")),
@@ -268,6 +247,71 @@ def hitung_rute(titik: list[tuple[float, float]]) -> dict:
             for leg in rute.get("legs", [])
         ],
     }
+
+
+def hitung_navigasi(asal: tuple[float, float], tujuan: tuple[float, float]) -> dict:
+    """Rute motor tercepat saat ini dari asal ke tujuan (lat, lng), memperhitungkan
+    kemacetan, dengan petunjuk belokan berbahasa Indonesia untuk navigasi driver.
+
+    Hasil: jarak_meter, durasi_detik, dan langkah (per belokan: instruksi tentang
+    belokan di awal langkah itu, jarak_meter, polyline). Error sama dengan hitung_rute.
+    """
+    rute = _minta_rute(
+        {
+            "origin": _waypoint(asal),
+            "destination": _waypoint(tujuan),
+            "travelMode": "TWO_WHEELER",
+            "routingPreference": "TRAFFIC_AWARE_OPTIMAL",
+            # Garis rinci: dipakai aplikasi untuk tahu driver keluar jalur atau tidak.
+            "polylineQuality": "HIGH_QUALITY",
+            "languageCode": "id",
+        },
+        _FIELD_MASK_NAVIGASI,
+    )
+    return {
+        "jarak_meter": rute.get("distanceMeters", 0),
+        "durasi_detik": _detik(rute.get("duration", "0s")),
+        "langkah": [
+            {
+                "instruksi": langkah.get("navigationInstruction", {}).get(
+                    "instructions", ""
+                ),
+                "jarak_meter": langkah.get("distanceMeters", 0),
+                "polyline": langkah.get("polyline", {}).get("encodedPolyline", ""),
+            }
+            for leg in rute.get("legs", [])
+            for langkah in leg.get("steps", [])
+        ],
+    }
+
+
+def _waypoint(lat_lng: tuple[float, float]) -> dict:
+    lat, lng = lat_lng
+    return {"location": {"latLng": {"latitude": lat, "longitude": lng}}}
+
+
+def _minta_rute(body: dict, field_mask: str) -> dict:
+    """Rute pertama dari Routes API. RuntimeError tanpa key, GoogleGagalSementara
+    untuk HTTP 429/5xx, ValueError jika Google menolak atau rute tidak ditemukan."""
+    kunci = os.environ.get("GOOGLE_MAPS_API_KEY")
+    if not kunci:
+        raise RuntimeError("GOOGLE_MAPS_API_KEY belum diatur di .env.")
+    respons = requests.post(
+        ROUTES_URL,
+        json=body,
+        headers={"X-Goog-Api-Key": kunci, "X-Goog-FieldMask": field_mask},
+        timeout=10,
+    )
+    try:
+        data = respons.json()
+    except ValueError:
+        data = {}
+    if respons.status_code != 200 or not data.get("routes"):
+        pesan = data.get("error", {}).get("message", "rute tidak ditemukan")
+        sementara = respons.status_code == 429 or respons.status_code >= 500
+        error = GoogleGagalSementara if sementara else ValueError
+        raise error(f"Gagal menghitung rute: {pesan}")
+    return data["routes"][0]
 
 
 def _detik(durasi: str) -> int:

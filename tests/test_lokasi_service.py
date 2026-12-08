@@ -53,6 +53,58 @@ def test_hitung_rute_mengirim_titik_singgah_dan_membaca_hasil(monkeypatch):
     assert singgah == {"latitude": -6.20, "longitude": 106.8}
 
 
+def test_hitung_navigasi_meminta_rute_tercepat_dengan_petunjuk(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "kunci-uji")
+    dikirim = {}
+
+    def post(url, json, headers, timeout):
+        dikirim.update(body=json, headers=headers)
+        langkah = [
+            {
+                "distanceMeters": 120,
+                "polyline": {"encodedPolyline": "abc"},
+                "navigationInstruction": {"instructions": "Ke arah utara"},
+            },
+            {
+                "distanceMeters": 800,
+                "polyline": {"encodedPolyline": "def"},
+                "navigationInstruction": {"instructions": "Belok kiri ke Jl. Margonda"},
+            },
+            {"polyline": {"encodedPolyline": "ghi"}},  # Google bisa tanpa keduanya
+        ]
+        rute = {"distanceMeters": 920, "duration": "240s", "legs": [{"steps": langkah}]}
+        return _Respons(200, {"routes": [rute]})
+
+    monkeypatch.setattr(lokasi_service.requests, "post", post)
+    hasil = lokasi_service.hitung_navigasi((-6.21, 106.8), (-6.25, 106.82))
+
+    assert hasil == {
+        "jarak_meter": 920,
+        "durasi_detik": 240,
+        "langkah": [
+            {"instruksi": "Ke arah utara", "jarak_meter": 120, "polyline": "abc"},
+            {
+                "instruksi": "Belok kiri ke Jl. Margonda",
+                "jarak_meter": 800,
+                "polyline": "def",
+            },
+            {"instruksi": "", "jarak_meter": 0, "polyline": "ghi"},
+        ],
+    }
+    body = dikirim["body"]
+    assert body["travelMode"] == "TWO_WHEELER"
+    assert body["routingPreference"] == "TRAFFIC_AWARE_OPTIMAL"  # ikut kemacetan
+    assert body["languageCode"] == "id"
+    asal = body["origin"]["location"]["latLng"]
+    tujuan = body["destination"]["location"]["latLng"]
+    assert asal == {"latitude": -6.21, "longitude": 106.8}
+    assert tujuan == {"latitude": -6.25, "longitude": 106.82}
+    assert "intermediates" not in body
+    mask = dikirim["headers"]["X-Goog-FieldMask"]
+    assert "routes.legs.steps.navigationInstruction.instructions" in mask
+    assert dikirim["headers"]["X-Goog-Api-Key"] == "kunci-uji"
+
+
 def test_hitung_rute_tanpa_kunci(monkeypatch):
     monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
     with pytest.raises(RuntimeError):
