@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from api import auth, listing, pengguna, pesanan, role1
+from api import auth, listing, pengguna, pesanan, role1, role2
 from database.connection import init_db
 from services import notifikasi_service, order_service, poin_service
 
@@ -24,7 +24,7 @@ async def penjadwal():
         try:
             await asyncio.to_thread(poin_service.bagikan_tawaran)
         except Exception:  # noqa: BLE001
-            logging.exception("Penjadwal tawaran gagal")
+            _log.exception("Penjadwal tawaran gagal")
         await asyncio.sleep(JEDA_PENJADWAL_DETIK)
 
 
@@ -49,7 +49,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-for modul in (auth, pengguna, listing, pesanan, role1):
+for modul in (auth, pengguna, listing, pesanan, role1, role2):
     app.include_router(modul.router)
 
 

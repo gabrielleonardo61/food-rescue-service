@@ -9,22 +9,24 @@ import '../../customer/beranda.dart';
 import '../../widgets/muat_data.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
-  const CustomerHomeScreen({super.key});
+  const CustomerHomeScreen({super.key, this.bacaPosisi = posisiSaya});
+
+  final Future<Titik> Function() bacaPosisi;
 
   @override
   State<CustomerHomeScreen> createState() => _CustomerHomeScreenState();
 }
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  bool _adaLokasi = false;
+  Titik? _lokasi; // untuk daftar Terdekat; tidak disimpan di server
   String? _errorLokasi;
 
   Future<void> _izinkanLokasi() async {
     try {
-      await posisiSaya();
+      final titik = await widget.bacaPosisi();
       if (mounted) {
         setState(() {
-          _adaLokasi = true;
+          _lokasi = titik;
           _errorLokasi = null;
         });
       }
@@ -48,34 +50,39 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             onPressed: () => context.push('/customer/pesanan'),
           ),
           IconButton(
+            tooltip: 'Dampak saya',
+            icon: const Icon(Icons.eco),
+            onPressed: () => context.push('/customer/dampak'),
+          ),
+          IconButton(
             tooltip: 'Keluar',
             icon: const Icon(Icons.logout),
             onPressed: () => context.read<AuthState>().logout(),
           ),
         ],
       ),
-      body: MuatData<List<ListingBeranda>>(
-        ambil: () => ambilListing(api),
-        isi: (context, semua, muatUlang) => [
+      body: MuatData<Beranda>(
+        // Lokasi baru dipakai: dimuat ulang supaya Terdekat terisi.
+        key: ValueKey(_lokasi),
+        ambil: () => ambilBeranda(api, _lokasi),
+        isi: (context, beranda, muatUlang) => [
           Text(
             'Halo, $nama',
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
           ),
-          ..._bagian('Diskon Terbesar', diskonTerbesar(semua), muatUlang),
-          // GET /listing sudah urut dari batas pengambilan terdekat.
-          ..._bagian('Segera Berakhir', semua.take(10).toList(), muatUlang),
-          const SizedBox(height: 20),
-          if (_adaLokasi)
-            const Text('Terdekat: menunggu endpoint beranda di server.')
-          else
+          ..._bagian('Diskon Terbesar', beranda.diskonTerbesar, muatUlang),
+          ..._bagian('Segera Berakhir', beranda.segeraBerakhir, muatUlang),
+          if (_lokasi == null) ...[
+            const SizedBox(height: 20),
             OutlinedButton.icon(
               onPressed: _izinkanLokasi,
               icon: const Icon(Icons.my_location),
               label: const Text('Izinkan lokasi untuk melihat Terdekat'),
             ),
-          if (_errorLokasi != null) Text(_errorLokasi!),
-          const SizedBox(height: 12),
-          const Text('Untukmu: menunggu endpoint beranda di server.'),
+            if (_errorLokasi != null) Text(_errorLokasi!),
+          ] else
+            ..._bagian('Terdekat', beranda.terdekat, muatUlang),
+          ..._bagian('Untukmu', beranda.untukmu, muatUlang),
         ],
       ),
     );

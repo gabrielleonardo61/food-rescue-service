@@ -43,6 +43,33 @@ Future<Periode> _ambilPeriode(ApiClient api) async => Periode.fromJson(
   Map<String, dynamic>.from(await api.get('/pendaftaran/periode') as Map),
 );
 
+/// Hasil GET /pendaftaran/status: status akun dan alasan penolakan pengajuan
+/// terakhir, sehingga alasan tetap terlihat setelah login ulang.
+class _Status {
+  const _Status(this.statusAkun, this.kuartal, this.alasan);
+
+  final String statusAkun;
+  final String? kuartal;
+  final List<String> alasan;
+}
+
+Future<(Periode, _Status)> _ambilStatus(ApiClient api, AuthState auth) async {
+  final periode = await _ambilPeriode(api);
+  final json = Map<String, dynamic>.from(
+    await api.get('/pendaftaran/status') as Map,
+  );
+  final status = _Status(
+    json['status_akun'] as String,
+    json['kuartal'] as String?,
+    (json['alasan'] as List).cast<String>(),
+  );
+  // Sesi tersimpan bisa usang, misalnya pendaftaran diterima lewat HP lain.
+  if (auth.user?.statusAkun != status.statusAkun) {
+    await auth.aturStatusAkun(status.statusAkun);
+  }
+  return (periode, status);
+}
+
 /// Status untuk akun merchant atau driver yang ditolak atau belum mendaftar.
 class StatusPendaftaranScreen extends StatelessWidget {
   const StatusPendaftaranScreen({super.key, required this.role});
@@ -52,7 +79,8 @@ class StatusPendaftaranScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final api = context.read<ApiClient>();
-    final status = context.watch<AuthState>().user?.statusAkun ?? 'aktif';
+    final auth = context.watch<AuthState>();
+    final status = auth.user?.statusAkun ?? 'aktif';
 
     return Scaffold(
       appBar: AppBar(
@@ -65,41 +93,52 @@ class StatusPendaftaranScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: MuatData<Periode>(
-        ambil: () => _ambilPeriode(api),
-        isi: (context, periode, _) => [
-          Text(
-            switch (status) {
-              'aktif' => 'Akun sudah diterima.',
-              'ditolak' => 'Pendaftaran ditolak.',
-              _ => 'Akun belum mendaftar.',
-            },
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          if (status == 'aktif')
-            FilledButton(
-              onPressed: () => context.go('/$role'),
-              child: const Text('Ke beranda'),
-            )
-          else ...[
-            if (status == 'ditolak')
-              const Text(
-                'Pendaftaran bisa diajukan lagi di kuartal berikutnya.',
-              ),
+      body: MuatData<(Periode, _Status)>(
+        ambil: () => _ambilStatus(api, auth),
+        isi: (context, data, muatUlang) {
+          final (periode, server) = data;
+          return [
             Text(
-              periode.buka
-                  ? 'Pendaftaran sedang dibuka.'
-                  : 'Pendaftaran dibuka lagi '
-                        '${tanggalIso(periode.bukaBerikutnya)}.',
+              switch (status) {
+                'aktif' => 'Akun sudah diterima.',
+                'ditolak' => 'Pendaftaran ditolak.',
+                _ => 'Akun belum mendaftar.',
+              },
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => bukaFormMitra(context, role),
-              child: const Text('Buka halaman pendaftaran'),
-            ),
-          ],
-        ],
+            const SizedBox(height: 8),
+            if (status == 'aktif')
+              FilledButton(
+                onPressed: () => context.go('/$role'),
+                child: const Text('Ke beranda'),
+              )
+            else ...[
+              if (status == 'ditolak') ...[
+                if (server.kuartal case final kuartal?)
+                  Text('Pengajuan $kuartal ditolak karena:'),
+                for (final alasan in server.alasan) Text('- $alasan'),
+                const SizedBox(height: 8),
+                const Text(
+                  'Pendaftaran bisa diajukan lagi di kuartal berikutnya.',
+                ),
+              ],
+              Text(
+                periode.buka
+                    ? 'Pendaftaran sedang dibuka.'
+                    : 'Pendaftaran dibuka lagi '
+                          '${tanggalIso(periode.bukaBerikutnya)}.',
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () async {
+                  await bukaFormMitra(context, role);
+                  await muatUlang(); // alasan pengajuan yang baru dikirim
+                },
+                child: const Text('Buka halaman pendaftaran'),
+              ),
+            ],
+          ];
+        },
       ),
     );
   }
@@ -164,16 +203,25 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
   HasilPendaftaran? _hasil;
   Session? _sesiBaru;
 
+  late final ApiClient _api;
+
   bool get _merchant => widget.role == 'merchant';
 
   @override
   void initState() {
     super.initState();
+    _api = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _muatPeriode();
+  }
+
+  // Periode belum termuat karena server terputus: muat lagi begitu tersambung.
+  void _sambungan() {
+    if (!_api.terputus.value && _periode == null) _muatPeriode();
   }
 
   @override
   void dispose() {
+    _api.terputus.removeListener(_sambungan);
     for (final c in [..._teks.values, _nama, _email, _password]) {
       c.dispose();
     }
@@ -278,13 +326,9 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            if (_error case final pesan?) ...[
-              Text(pesan),
-              TextButton(
-                onPressed: _muatPeriode,
-                child: const Text('Coba Lagi'),
-              ),
-            ] else if (periode == null)
+            if (_error case final pesan?)
+              Text(pesan)
+            else if (periode == null)
               const Center(child: CircularProgressIndicator())
             else
               Text(
@@ -366,7 +410,7 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
               onChanged: (v) => setState(() => _setuju = v ?? false),
             ),
             if (_error case final pesan?)
-              Text(
+              TeksError(
                 pesan,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),

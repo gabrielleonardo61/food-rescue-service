@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
 
 @dataclass
@@ -13,15 +12,15 @@ class Order:
     # dibatalkan, kedaluwarsa, gagal_terkirim
     status: str = "pending"
     sudah_diverifikasi: bool = False
-    pickup_code: Optional[str] = None
-    waktu_pesan: Optional[datetime] = None
-    waktu_konfirmasi: Optional[datetime] = None
-    waktu_selesai: Optional[datetime] = None
+    pickup_code: str | None = None
+    waktu_pesan: datetime | None = None
+    waktu_konfirmasi: datetime | None = None
+    waktu_selesai: datetime | None = None
     metode: str = "ambil"  # ambil atau antar
-    alamat_antar: Optional[str] = None
-    lat_antar: Optional[float] = None
-    lng_antar: Optional[float] = None
+    alamat_antar: str | None = None
+    lat_antar: float | None = None
+    lng_antar: float | None = None
     ongkir: int = 0
-    driver_id: Optional[int] = None
-    waktu_ditugaskan: Optional[datetime] = None
-    waktu_diantar: Optional[datetime] = None
+    driver_id: int | None = None
+    waktu_ditugaskan: datetime | None = None
+    waktu_diantar: datetime | None = None

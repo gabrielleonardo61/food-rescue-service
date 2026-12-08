@@ -1,12 +1,31 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 
 String pesanError(Object error) => error is ApiException
     ? error.message
     : 'Data dari server tidak bisa dibaca.';
+
+/// Teks error. [pesanTerputus] hilang sendiri begitu server tersambung lagi, jadi
+/// pengguna tahu aksinya bisa dikirim lagi.
+class TeksError extends StatelessWidget {
+  const TeksError(this.pesan, {super.key, this.style, this.textAlign});
+
+  final String pesan;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: context.read<ApiClient>().terputus,
+    builder: (_, putus, _) => pesan == pesanTerputus && !putus
+        ? const SizedBox.shrink()
+        : Text(pesan, style: style, textAlign: textAlign),
+  );
+}
 
 /// Memuat data dari server lalu menampilkannya dalam daftar yang bisa
 /// ditarik untuk memuat ulang. [selang] mengaktifkan muat ulang berkala.
@@ -16,6 +35,7 @@ class MuatData<T> extends StatefulWidget {
     required this.ambil,
     required this.isi,
     this.selang,
+    this.sembunyikanTerputus = false,
   });
 
   final Future<T> Function() ambil;
@@ -27,11 +47,16 @@ class MuatData<T> extends StatefulWidget {
   isi;
   final Duration? selang;
 
+  /// True selama [isi] sudah menampilkan [pesanTerputus] sendiri, supaya
+  /// pesannya tidak muncul dua kali.
+  final bool sembunyikanTerputus;
+
   @override
   State<MuatData<T>> createState() => _MuatDataState<T>();
 }
 
 class _MuatDataState<T> extends State<MuatData<T>> {
+  late final ApiClient _api;
   T? _data;
   bool _ada = false;
   String? _error;
@@ -41,6 +66,7 @@ class _MuatDataState<T> extends State<MuatData<T>> {
   @override
   void initState() {
     super.initState();
+    _api = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _muat();
     final selang = widget.selang;
     if (selang != null) _berkala = Timer.periodic(selang, (_) => _muat());
@@ -49,8 +75,13 @@ class _MuatDataState<T> extends State<MuatData<T>> {
   @override
   void dispose() {
     _berkala?.cancel();
+    _api.terputus.removeListener(_sambungan);
     super.dispose();
   }
+
+  // Terputus: pesannya tampil di atas daftar. Tersambung lagi: muat ulang, supaya
+  // hasil aksi yang tadi gagal dikirim juga terlihat.
+  void _sambungan() => _api.terputus.value ? setState(() {}) : _muat();
 
   Future<void> _muat() async {
     final ini = ++_urutan;
@@ -75,19 +106,19 @@ class _MuatDataState<T> extends State<MuatData<T>> {
     if (!_ada && _error == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    var error = _api.terputus.value ? pesanTerputus : _error;
+    if (widget.sembunyikanTerputus && error == pesanTerputus) error = null;
     return RefreshIndicator(
       onRefresh: _muat,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          if (_error case final pesan?) ...[
+          if (error case final pesan?)
             Text(
               pesan,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
-            TextButton(onPressed: _muat, child: const Text('Coba Lagi')),
-          ],
           if (_ada) ...widget.isi(context, _data as T, _muat),
         ],
       ),

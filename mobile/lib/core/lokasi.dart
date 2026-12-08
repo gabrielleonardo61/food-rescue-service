@@ -1,3 +1,4 @@
+import 'package:geocoding/geocoding.dart' show Geocoding, Placemark;
 import 'package:geolocator/geolocator.dart';
 
 class Titik {
@@ -45,8 +46,42 @@ Future<Titik> posisiSaya() async {
     );
     return Titik('Lokasi saya', p.latitude, p.longitude);
   } catch (_) {
-    throw const LokasiException('Posisi belum terbaca. Coba lagi.');
+    throw const LokasiException('Posisi belum terbaca.');
   }
+}
+
+/// Posisi perangkat terus-menerus: posisi sekarang dulu (izin dan GPS dicek
+/// [posisiSaya]), lalu setiap kali berpindah 5 m. Berhenti saat langganan dibatalkan.
+Stream<Titik> aliranPosisi() async* {
+  yield await posisiSaya();
+  yield* Geolocator.getPositionStream(
+    locationSettings: const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 5,
+    ),
+  ).map((p) => Titik('Lokasi saya', p.latitude, p.longitude));
+}
+
+/// Alamat tulisan sebuah titik dari geocoder bawaan HP, atau null jika tidak
+/// terbaca (tanpa internet, titik di tengah laut, dan sebagainya).
+Future<String?> alamatTitik(double lat, double lng) async {
+  try {
+    return alamatDari(
+      await Geocoding()
+          .placemarkFromCoordinates(lat, lng)
+          // geocoding_android 5.1 tidak pernah selesai jika geocoder Android 13+
+          // gagal, jadi tanpa batas waktu layar menunggu selamanya.
+          .timeout(const Duration(seconds: 10)),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Di Android `street` berisi alamat lengkap (Address.getAddressLine(0)).
+String? alamatDari(List<Placemark> hasil) {
+  final alamat = hasil.isEmpty ? '' : (hasil.first.street ?? '').trim();
+  return alamat.isEmpty ? null : alamat;
 }
 
 double jarakMeter(Titik a, Titik b) =>

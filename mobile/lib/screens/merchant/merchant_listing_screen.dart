@@ -22,14 +22,23 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
   bool _memuat = true;
   String? _error;
 
+  late final ApiClient _api;
+
   @override
   void initState() {
     super.initState();
+    _api = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _muat();
+  }
+
+  // Menu gagal dimuat karena server terputus: muat lagi begitu tersambung.
+  void _sambungan() {
+    if (!_api.terputus.value && _error != null) _muat();
   }
 
   @override
   void dispose() {
+    _api.terputus.removeListener(_sambungan);
     _harga.dispose();
     _stok.dispose();
     super.dispose();
@@ -103,10 +112,7 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
           : MuatData<List<ListingToko>>(
               ambil: () => ambilListingToko(api),
               isi: (context, listing, muatUlang) => [
-                if (_error != null) ...[
-                  Text(_error!),
-                  TextButton(onPressed: _muat, child: const Text('Coba Lagi')),
-                ],
+                if (_error != null) Text(_error!),
                 DropdownButtonFormField<int>(
                   initialValue: _menuId,
                   decoration: const InputDecoration(labelText: 'Menu'),

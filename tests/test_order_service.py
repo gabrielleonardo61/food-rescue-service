@@ -257,7 +257,7 @@ def test_antar_ditolak_jika_google_gagal_tapi_ambil_tetap_bisa(data, monkeypatch
         raise RuntimeError("tanpa key")
 
     monkeypatch.setattr(lokasi_service, "hitung_rute", gagal)
-    with pytest.raises(ValueError, match="coba lagi"):
+    with pytest.raises(ValueError, match="Ongkir belum bisa dihitung"):
         pesan_antar(customer, listing_id)
     assert stok() == 3
     assert order_service.create_order(customer.id, listing_id, 1)
@@ -284,6 +284,49 @@ def test_toko_tanpa_lokasi_menolak_antar(data):
         pesan_antar(customer, listing_id)
 
 
+def test_toko_pindah_saat_ongkir_dihitung_pesanan_ditolak(data, monkeypatch):
+    merchant, customer, _, listing_id = data
+    toko_dipakai = []
+
+    def rute_sambil_toko_pindah(titik):
+        toko_dipakai.append(titik[0])
+        if len(toko_dipakai) == 1:  # toko pindah sebelum pesanan sempat tersimpan
+            lokasi_service.pindah_toko(merchant.id, -6.19, 106.80, "Jl. Baru")
+        return RUTE
+
+    monkeypatch.setattr(lokasi_service, "hitung_rute", rute_sambil_toko_pindah)
+    with pytest.raises(ValueError, match="Lokasi toko baru saja berubah"):
+        pesan_antar(customer, listing_id)
+    assert stok() == 3
+    assert baca("SELECT COUNT(*) AS n FROM orders")["n"] == 0
+
+    order_id = pesan_antar(customer, listing_id)  # pesan ulang: ongkir dari titik baru
+    assert toko_dipakai == [TOKO, (-6.19, 106.80)]
+    assert status(order_id) == "pending"
+
+
+def test_pindah_toko_memegang_kunci_tulis_selama_pengecekan(data, monkeypatch):
+    merchant = data[0]
+    jarak_asli = lokasi_service.jarak_garis_lurus
+    hasil = []
+
+    def jarak_sambil_coba_menulis(a, b):
+        # penulis lain (misalnya create_order) harus menunggu pemindahan selesai
+        lain = sqlite3.connect(connection.DB_PATH, timeout=0)
+        try:
+            lain.execute("BEGIN IMMEDIATE")
+            hasil.append("bisa menulis")
+        except sqlite3.OperationalError as error:
+            hasil.append(str(error))
+        finally:
+            lain.close()
+        return jarak_asli(a, b)
+
+    monkeypatch.setattr(lokasi_service, "jarak_garis_lurus", jarak_sambil_coba_menulis)
+    lokasi_service.pindah_toko(merchant.id, -6.19, 106.80, "Jl. Baru")
+    assert hasil == ["database is locked"]
+
+
 def test_konfirmasi_antar_membagikan_tawaran(data):
     merchant, customer, driver, listing_id = data
     order_id = pesan_antar(customer, listing_id)
@@ -293,7 +336,7 @@ def test_konfirmasi_antar_membagikan_tawaran(data):
 
 
 def test_alur_antar_penuh(data):
-    merchant, customer, driver, _ = data
+    merchant, _customer, driver, _ = data
     order_id = antar_ditugaskan(data)
     row = baca("SELECT * FROM orders WHERE id = ?", order_id)
     assert (row["status"], row["driver_id"]) == ("ditugaskan", driver.id)
@@ -367,6 +410,84 @@ def test_selesaikan_antar_hanya_driver_pemilik_dan_status_diantar(data):
         order_service.selesaikan_antar(driver.id, order_id, *CUSTOMER_LOKASI)
 
 
+# --- notifikasi push -----------------------------------------------------------
+
+
+@pytest.fixture
+def push(monkeypatch):
+    """Semua kejadian push dari order_service, berurutan."""
+    terkirim = []
+    monkeypatch.setattr(order_service, "_pengirim", terkirim.extend)
+    return terkirim
+
+
+def ringkas(push):
+    return [(k["user_id"], k["jenis"], k["order_id"]) for k in push]
+
+
+def test_push_merchant_dan_driver_sepanjang_alur_antar(data, push):
+    merchant, _, driver, _ = data
+    order_id = antar_ditugaskan(data)
+    assert ringkas(push) == [(merchant.id, "pesanan_masuk", order_id)]
+    assert push[0]["isi"] == (
+        f"Pesanan #{order_id}: 1 porsi Roti, diantar. Konfirmasi atau tolak di aplikasi."
+    )
+
+    with pytest.raises(ValueError, match="belum sampai"):  # 33 m dari titik toko
+        order_service.lapor_tiba(driver.id, -6.2003, 106.80)
+    order_service.lapor_tiba(driver.id, -6.2001, 106.80)  # 11 m
+    # laporan ulang: merchant tetap dikabari sekali
+    order_service.lapor_tiba(driver.id, *TOKO)
+    assert ringkas(push)[1:] == [(merchant.id, "driver_tiba", order_id)]
+    assert push[1]["isi"].startswith(f"Dedi sudah di toko untuk pesanan #{order_id}")
+
+    tandai_diantar(merchant, order_id)
+    assert ringkas(push)[2:] == [(driver.id, "kode_terverifikasi", order_id)]
+    assert push[2]["isi"].endswith("Antar ke Jl. Mawar 2.")
+
+    order_service.selesaikan_antar(driver.id, order_id, *CUSTOMER_LOKASI)
+    assert ringkas(push)[3:] == [
+        (merchant.id, "pesanan_selesai", order_id),
+        (driver.id, "antar_selesai", order_id),
+    ]
+    assert push[3]["isi"] == (
+        f"Pesanan #{order_id} (1 porsi Roti) sudah diterima customer."
+    )
+    # ongkir Rp8.000, bagian driver 90%
+    assert push[4]["isi"] == (
+        f"Pengantaran pesanan #{order_id} selesai. Pendapatan Rp7.200."
+    )
+    assert not any("poin" in (k["judul"] + k["isi"]).lower() for k in push)
+
+
+def test_push_pesanan_ambil_hanya_saat_masuk(data, push):
+    merchant, customer, _, listing_id = data
+    order_id = order_service.create_order(customer.id, listing_id, 2)
+    code = order_service.confirm_order(merchant.id, order_id)
+    order_service.verify_pickup(merchant.id, code)  # oleh merchant sendiri
+    assert ringkas(push) == [(merchant.id, "pesanan_masuk", order_id)]
+    assert "2 porsi Roti, ambil sendiri." in push[0]["isi"]
+
+
+def test_tanpa_push_jika_aksi_gagal(data, push):
+    merchant, customer, driver, listing_id = data
+    with pytest.raises(ValueError):  # stok hanya 3
+        order_service.create_order(customer.id, listing_id, 4)
+    with pytest.raises(ValueError, match="tidak sedang menuju"):
+        order_service.lapor_tiba(driver.id, *TOKO)
+    assert push == []
+
+    order_id = antar_ditugaskan(data)
+    tandai_diantar(merchant, order_id)
+    # makanan sudah diambil
+    with pytest.raises(ValueError, match="tidak sedang menuju"):
+        order_service.lapor_tiba(driver.id, *TOKO)
+    assert order_service.selesaikan_antar(driver.id, order_id, -6.30, 106.90) == (
+        "gagal_terkirim"
+    )
+    assert [k["jenis"] for k in push] == ["pesanan_masuk", "kode_terverifikasi"]
+
+
 def test_tawaran_lewat_30_detik_ditolak(data):
     merchant, customer, driver, listing_id = data
     order_id = pesan_antar(customer, listing_id)
@@ -422,12 +543,12 @@ def test_customer_batal_saat_diantar_stok_tidak_kembali(data):
 
 
 def test_driver_batal_sebelum_ambil_makanan(data, monkeypatch):
-    merchant, customer, driver, _ = data
-    terkirim = []
-    order_service.atur_pengirim_push(terkirim.append)
-    monkeypatch.setattr(order_service, "_pengirim", terkirim.append)
+    _merchant, customer, driver, _ = data
     order_id = antar_ditugaskan(data)
     kode_lama = baca("SELECT pickup_code FROM orders")["pickup_code"]
+    terkirim = []  # sesudah pesanan dibuat: push pesanan_masuk tidak ikut
+    order_service.atur_pengirim_push(terkirim.append)
+    monkeypatch.setattr(order_service, "_pengirim", terkirim.append)
 
     order_service.batalkan_tugas(driver.id, order_id)
 
@@ -455,7 +576,7 @@ def test_driver_batal_sebelum_ambil_makanan(data, monkeypatch):
 
 
 def test_customer_lanjutkan_pencarian_driver_yang_batal_tidak_ditawari_lagi(data):
-    merchant, customer, driver, _ = data
+    _merchant, customer, driver, _ = data
     order_id = antar_ditugaskan(data)
     order_service.batalkan_tugas(driver.id, order_id)
     order_service.lanjutkan_pencarian(customer.id, order_id)
@@ -483,7 +604,7 @@ def test_customer_batal_dari_menunggu_customer_tanpa_sanksi(data):
 
 
 def test_lanjutkan_hanya_dari_menunggu_customer_dan_milik_customer(data):
-    merchant, customer, driver, _ = data
+    _merchant, customer, driver, _ = data
     asing = auth_service.register("Ani", "ani@test.id", "rahasia123", "customer")
     order_id = antar_ditugaskan(data)
     with pytest.raises(ValueError):  # masih ditugaskan
@@ -510,7 +631,7 @@ def test_lanjutkan_setelah_penjadwal_membatalkan_ditolak(data):
 
 
 def test_driver_batal_setelah_mengambil_makanan(data):
-    merchant, customer, driver, _ = data
+    merchant, _customer, driver, _ = data
     order_id = antar_ditugaskan(data)
     tandai_diantar(merchant, order_id)
     order_service.batalkan_tugas(driver.id, order_id)

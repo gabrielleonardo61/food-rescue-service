@@ -2,8 +2,10 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../auth/auth_state.dart';
+import '../auth/session.dart';
 import 'api_client.dart';
 
 /// Notifikasi yang diketuk sebagai "jenis:order_id"; aplikasi membuka
@@ -24,7 +26,10 @@ String? tujuanNotifikasi(String? isi) {
     'driver_batal' when orderId != null =>
       '/customer/pesanan/$orderId/driver-batal',
     'driver_batal' || 'tanpa_jawaban' || 'tanpa_driver' => '/customer/pesanan',
-    'tawaran_baru' => '/driver',
+    'pesanan_masuk' ||
+    'driver_tiba' ||
+    'pesanan_selesai' => '/merchant/pesanan',
+    'tawaran_baru' || 'kode_terverifikasi' || 'antar_selesai' => '/driver',
     _ => null,
   };
 }
@@ -45,27 +50,40 @@ Future<void> mulaiNotifikasi(ApiClient api, AuthState auth) async {
           notifikasiDiketuk.value = r.payload,
     );
 
+    const penyimpanan = FlutterSecureStorage();
+    // FID terakhir HP ini, disimpan karena belum pasti onRegistered muncul
+    // setiap kali aplikasi dibuka.
+    var fid = await penyimpanan.read(key: 'fcm_fid');
+
     Future<void> daftarkan() async {
-      if (auth.status != AuthStatus.loggedIn) return;
+      final id = fid;
+      if (id == null || auth.status != AuthStatus.loggedIn) return;
       try {
-        final token = await fcm.getToken();
-        if (token != null) await api.put('/perangkat', {'token': token});
+        await api.put('/perangkat', {'token': id});
       } catch (e) {
-        debugPrint('Token notifikasi belum terkirim: $e');
+        debugPrint('Perangkat notifikasi belum terkirim: $e');
       }
     }
 
     auth.sebelumLogout = () async {
+      // Driver tetap Online setelah keluar akun, jadi notifikasi tawaran tetap
+      // masuk ke HP ini; FID pindah ke akun berikutnya yang login di HP ini.
+      final id = fid;
+      if (auth.user?.role == UserRole.driver || id == null) return;
       try {
-        final token = await fcm.getToken();
-        if (token != null) await api.delete('/perangkat', {'token': token});
+        await api.delete('/perangkat', {'token': id});
       } catch (e) {
-        debugPrint('Token notifikasi belum terhapus: $e');
+        debugPrint('Perangkat notifikasi belum terhapus: $e');
       }
     };
     auth.addListener(daftarkan);
-    fcm.onTokenRefresh.listen((_) => daftarkan());
-    await daftarkan();
+    fcm.onRegistered.listen((id) async {
+      fid = id;
+      await penyimpanan.write(key: 'fcm_fid', value: id);
+      await daftarkan();
+    });
+    await daftarkan(); // FID dari pembukaan sebelumnya
+    await fcm.register(); // sesudah listen, supaya FID pertama tidak terlewat
 
     FirebaseMessaging.onMessage.listen((pesan) {
       final n = pesan.notification;

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api_client.dart';
+import '../../widgets/muat_data.dart';
 
 class MerchantMenuScreen extends StatefulWidget {
   const MerchantMenuScreen({super.key});
@@ -21,8 +22,20 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
   @override
   void initState() {
     super.initState();
-    _apiClient = context.read<ApiClient>();
+    _apiClient = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _loadMenus();
+  }
+
+  // Tersambung lagi: muat ulang, supaya hasil simpan/nonaktifkan yang tadi gagal
+  // dikirim juga terlihat.
+  void _sambungan() {
+    if (!_apiClient.terputus.value) _loadMenus();
+  }
+
+  @override
+  void dispose() {
+    _apiClient.terputus.removeListener(_sambungan);
+    super.dispose();
   }
 
   Future<void> _loadMenus() async {
@@ -62,7 +75,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
       setState(() {
         _errorMessage = error is ApiException
             ? error.message
-            : 'Gagal memuat menu. Periksa koneksi dan coba lagi.';
+            : 'Gagal memuat menu.';
         _isLoading = false;
       });
     }
@@ -160,7 +173,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                     ),
                     if (formError != null) ...[
                       const SizedBox(height: 12),
-                      Text(
+                      TeksError(
                         formError!,
                         style: const TextStyle(color: Colors.red),
                       ),
@@ -242,7 +255,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                               isSaving = false;
                               formError = error is ApiException
                                   ? error.message
-                                  : 'Gagal menyimpan menu. Coba lagi.';
+                                  : 'Gagal menyimpan menu.';
                             });
                           }
                         },
@@ -535,12 +548,6 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
             Text(
               _errorMessage!,
               textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _loadMenus,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Coba Lagi'),
             ),
           ],
         ),

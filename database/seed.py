@@ -18,10 +18,12 @@ from services.order_service import generate_pickup_code
 def clear_data(conn: sqlite3.Connection) -> None:
     """Kosongkan tabel sebelum isi ulang, supaya seed bisa dijalankan berkali-kali."""
     tables = [
+        "alamat_customer",
         "pendaftaran",
         "perangkat",
         "tawaran",
         "riwayat_poin",
+        "riwayat_lokasi_toko",
         "lokasi_user",
         "orders",
         "listings",
@@ -150,11 +152,11 @@ def seed_orders(
 
 
 def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> None:
-    """Data demo pengantaran: lokasi toko, posisi driver, riwayat poin, dan 2 order
-    antar yang menunggu driver.
+    """Data demo pengantaran: lokasi toko, riwayat poin, dan 2 order antar yang
+    menunggu driver.
 
-    Posisi driver sengaja dicatat kemarin, jadi driver dianggap offline dan Google
-    tidak dipanggil sampai posisi driver diperbarui. Ongkir 8000 = tarif dasar, karena
+    Driver demo mulai offline (tanpa posisi; driver dengan posisi tersimpan dianggap
+    online), jadi Google tidak dipanggil sampai driver menekan Online. Ongkir 8000 = tarif dasar, karena
     semua alamat demo kurang dari 4 km dari toko. Poin dicatat lewat catat_poin supaya
     sesuai aturan: driver2 85, Nadia 85 (order-nya ditawarkan setelah order Dimas).
     Order antar batal otomatis 5 menit setelah dikonfirmasi jika tidak ada driver yang
@@ -167,13 +169,16 @@ def seed_pengantaran(conn: sqlite3.Connection, users: dict, listing_id: int) -> 
     cur = conn.cursor()
     sekarang = datetime.now()
     kemarin = teks(sekarang - timedelta(days=1))
-    cur.executemany(
+    toko = (-6.1754, 106.8272)  # Gambir
+    cur.execute(
         "INSERT INTO lokasi_user (user_id, lat, lng, waktu) VALUES (?, ?, ?, ?)",
-        [
-            (users["merchant_id"], -6.1754, 106.8272, teks(sekarang)),  # Gambir
-            (users["driver1_id"], -6.1865, 106.8230, kemarin),
-            (users["driver2_id"], -6.1700, 106.8400, kemarin),
-        ],
+        (users["merchant_id"], *toko, teks(sekarang)),
+    )
+    # Toko demo dianggap baru terdaftar: belum boleh pindah selama 180 hari.
+    cur.execute(
+        "INSERT INTO riwayat_lokasi_toko (merchant_id, lat, lng, alamat, waktu) "
+        "SELECT id, ?, ?, alamat, ? FROM users WHERE id = ?",
+        (*toko, teks(sekarang), users["merchant_id"]),
     )
 
     pesan_antar = (

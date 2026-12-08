@@ -1,14 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
+/// Pesan selama server tidak bisa dihubungi; layar memuat ulang sendiri begitu
+/// tersambung lagi.
+const pesanTerputus = 'Mencoba menghubungkan ke server...';
 
 /// Kesalahan dari backend atau jaringan, dengan pesan yang bisa ditampilkan.
 class ApiException implements Exception {
-  const ApiException(this.message, {this.statusCode});
+  const ApiException(this.message, {this.statusCode, this.terputus = false});
 
   final String message;
   final int? statusCode;
+
+  /// Server tidak membalas sama sekali (jaringan putus atau terlalu lama).
+  final bool terputus;
 
   @override
   String toString() => message;
@@ -29,6 +37,34 @@ class ApiClient {
 
   /// Dipanggil saat server menolak token yang dikirim (sesi habis).
   void Function(String token)? saatSesiHabis;
+
+  /// True selama server tidak bisa dihubungi; selama itu server dicek tiap 3 detik.
+  /// Layar mendengarkannya untuk memuat ulang datanya begitu tersambung lagi.
+  final terputus = ValueNotifier<bool>(false);
+  Timer? _cek;
+
+  /// Selesai begitu server bisa dihubungi lagi.
+  Future<void> tungguTersambung() {
+    final tersambung = Completer<void>();
+    void dengar() {
+      if (terputus.value || tersambung.isCompleted) return;
+      terputus.removeListener(dengar);
+      tersambung.complete();
+    }
+
+    terputus.addListener(dengar);
+    dengar();
+    return tersambung.future;
+  }
+
+  ApiException _putus() {
+    terputus.value = true;
+    _cek ??= Timer(const Duration(seconds: 3), () {
+      _cek = null;
+      get('/').ignore(); // berhasil: tersambung; gagal: dicek lagi 3 detik kemudian
+    });
+    return const ApiException(pesanTerputus, terputus: true);
+  }
 
   Future<Object?> get(String path) => _send('GET', path);
 
@@ -56,10 +92,14 @@ class ApiClient {
       final streamed = await _client.send(request).timeout(timeout);
       response = await http.Response.fromStream(streamed).timeout(timeout);
     } on TimeoutException {
-      throw const ApiException('Server terlalu lama merespons. Coba lagi.');
+      throw _putus();
     } on http.ClientException {
-      throw const ApiException('Tidak bisa terhubung ke server.');
+      throw _putus();
     }
+    // Balasan apa pun, termasuk error, berarti server bisa dihubungi.
+    terputus.value = false;
+    _cek?.cancel();
+    _cek = null;
 
     if (response.statusCode == 401 && token != null) {
       saatSesiHabis?.call(token);

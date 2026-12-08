@@ -3,3 +3,8 @@ line-length = 88
 
 [tool.ruff]
 line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint.flake8-bugbear]
+# Depends() di argumen default adalah pola FastAPI, bukan bug.
+extend-immutable-calls = ["fastapi.Depends"]

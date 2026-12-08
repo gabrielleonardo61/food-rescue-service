@@ -13,6 +13,7 @@ from models.user import User
 from services import (
     akun_service,
     auth_service,
+    lokasi_service,
     notifikasi_service,
     pendaftaran_service,
     perangkat_service,
@@ -27,7 +28,6 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(connection, "DB_PATH", str(tmp_path / "test.db"))
     connection.init_db()
     monkeypatch.setenv("FOODRESCUE_JWT_SECRET", SECRET)
-    return None
 
 
 # --- token -------------------------------------------------------------------
@@ -136,8 +136,34 @@ def test_daftar_merchant_diterima_mengisi_alamat_dan_lokasi(db, periode_buka):
         user = conn.execute("SELECT * FROM users WHERE id = ?", (hasil["user_id"],))
         assert user.fetchone()["alamat"] == "Jl. Melati 3"
         lokasi = conn.execute("SELECT lat, lng FROM lokasi_user").fetchone()
+        awal = conn.execute(
+            "SELECT merchant_id, lat, lng, alamat FROM riwayat_lokasi_toko"
+        ).fetchall()
     assert (lokasi["lat"], lokasi["lng"]) == (-6.2, 106.8)
+    # titik pendaftaran = awal hitungan 180 hari sebelum toko boleh pindah
+    assert [tuple(r) for r in awal] == [(hasil["user_id"], -6.2, 106.8, "Jl. Melati 3")]
+    assert lokasi_service.bisa_pindah_mulai(hasil["user_id"]) is not None
     assert pendaftaran_service.status_akun(hasil["user_id"]) == "aktif"
+
+
+def test_gagal_setelah_titik_toko_dicatat_membatalkan_akun(
+    db, periode_buka, monkeypatch
+):
+    asli = lokasi_service.tetapkan_toko
+
+    def catat_lalu_gagal(*args, **kwargs):
+        asli(*args, **kwargs)
+        raise RuntimeError("gagal setelah mencatat")
+
+    monkeypatch.setattr(lokasi_service, "tetapkan_toko", catat_lalu_gagal)
+    with pytest.raises(RuntimeError, match="gagal setelah mencatat"):
+        akun_service.daftar_mitra(
+            "Bu Ani", "ani@x.id", "rahasia123", "merchant", form_merchant()
+        )
+    assert jumlah_user() == 0
+    with transaction() as conn:
+        sisa = conn.execute("SELECT COUNT(*) AS n FROM riwayat_lokasi_toko")
+        assert sisa.fetchone()["n"] == 0
 
 
 def test_daftar_driver_ditolak_tetap_punya_akun_dan_alasan(db, periode_buka):
@@ -290,6 +316,20 @@ def test_error_di_satu_hp_tidak_menghentikan_yang_lain(db, monkeypatch):
     assert "rusak" in perangkat_service.get_tokens(
         a.id
     )  # error jaringan: token dipertahankan
+
+
+def test_push_dikirim_ke_fid_bukan_token(monkeypatch):
+    from firebase_admin import messaging
+
+    terkirim = []
+    monkeypatch.setattr(notifikasi_service, "_inisialisasi", lambda: None)
+    monkeypatch.setattr(
+        messaging, "send", lambda pesan, app=None: terkirim.append(pesan)
+    )
+
+    assert notifikasi_service._kirim_satu("fid-1", "Judul", "Isi", {"jenis": "x"})
+    # Aplikasi mendaftar lewat register()/onRegistered, jadi yang tersimpan FID.
+    assert (terkirim[0].fid, terkirim[0].token) == ("fid-1", None)
 
 
 def test_tanpa_kunci_firebase_push_dilewati(db, monkeypatch, caplog):
