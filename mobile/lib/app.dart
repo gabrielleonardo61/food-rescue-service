@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'auth/auth_state.dart';
 import 'core/api_client.dart';
 import 'core/notifikasi.dart';
+import 'core/tema.dart';
 import 'router.dart';
 
 class FoodRescueApp extends StatefulWidget {
@@ -58,9 +59,7 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
       ],
       child: MaterialApp.router(
         title: 'FoodRescue',
-        theme: ThemeData(
-          colorSchemeSeed: const Color(0xFF18845F),
-        ),
+        theme: buatTema(),
         routerConfig: _router,
       ),
     );
