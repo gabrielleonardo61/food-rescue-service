@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../auth/auth_state.dart';
 import '../core/api_client.dart';
+import '../widgets/muat_data.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -38,7 +39,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) setState(() => _error = error.message);
     } catch (error) {
       debugPrint('Login gagal: $error');
-      if (mounted) setState(() => _error = 'Login gagal. Coba lagi.');
+      if (mounted) setState(() => _error = 'Login gagal.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -75,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),
-              Text(
+              TeksError(
                 _error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),

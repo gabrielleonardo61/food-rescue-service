@@ -36,12 +36,19 @@ class _MerchantProductionScreenState
   @override
   void initState() {
     super.initState();
-    _api = context.read<ApiClient>();
+    _api = context.read<ApiClient>()..terputus.addListener(_sambungan);
     _loadData();
+  }
+
+  // Tersambung lagi: muat ulang, supaya hasil simpan yang tadi gagal dikirim juga
+  // terlihat. Menu, tanggal, dan isian yang dipilih tetap.
+  void _sambungan() {
+    if (!_api.terputus.value) _loadData();
   }
 
   @override
   void dispose() {
+    _api.terputus.removeListener(_sambungan);
     _productionController.dispose();
     _soldController.dispose();
     super.dispose();
@@ -361,11 +368,6 @@ class _MerchantProductionScreenState
               Text(
                 _errorMessage!,
                 textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _loadData,
-                child: const Text('Coba Lagi'),
               ),
             ],
           ),

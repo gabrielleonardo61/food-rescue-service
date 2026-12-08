@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart'
+    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,9 +23,26 @@ class _PilihLokasiScreen extends StatefulWidget {
 }
 
 class _PilihLokasiScreenState extends State<_PilihLokasiScreen> {
-  Titik? _dipilih;
+  GoogleMapController? _peta;
+  // Titik di bawah pin; ikut berubah selama peta digeser.
+  var _tengah = LatLng(titikContoh.first.lat, titikContoh.first.lng);
+  LatLng? _diminta; // titik terakhir yang alamatnya diminta
+  ({LatLng titik, String? alamat})? _hasil; // alamat null = tidak terbaca
+  bool _bergerak = false;
   String? _error;
   bool _mencari = false;
+
+  Future<void> _bacaAlamat() async {
+    final titik = _tengah;
+    // Peta baru dibuat dan kamera berhenti bisa meminta titik yang sama.
+    if (titik == _diminta) return;
+    _diminta = titik;
+    final alamat = await alamatTitik(titik.latitude, titik.longitude);
+    // Hasil titik lama dibuang jika peta sudah digeser lagi.
+    if (mounted && titik == _tengah) {
+      setState(() => _hasil = (titik: titik, alamat: alamat));
+    }
+  }
 
   Future<void> _pakaiGps() async {
     setState(() {
@@ -31,20 +51,33 @@ class _PilihLokasiScreenState extends State<_PilihLokasiScreen> {
     });
     try {
       final titik = await posisiSaya();
-      if (mounted) Navigator.of(context).pop(titik);
-    } on LokasiException catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.message;
-          _mencari = false;
-        });
+      if (petaAktif) {
+        // Alamat dibaca saat kamera berhenti, sama seperti peta digeser.
+        await _peta?.animateCamera(
+          CameraUpdate.newLatLngZoom(LatLng(titik.lat, titik.lng), 17),
+        );
+      } else {
+        final alamat = await alamatTitik(titik.lat, titik.lng);
+        if (!mounted) return;
+        if (alamat != null) {
+          Navigator.of(context).pop(Titik(alamat, titik.lat, titik.lng));
+          return;
+        }
+        _error = 'Alamat lokasi Anda tidak terbaca.';
       }
+    } on LokasiException catch (e) {
+      _error = e.message;
     }
+    if (mounted) setState(() => _mencari = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    final dipilih = _dipilih;
+    final hasil = _hasil;
+    final terbaca = !_bergerak && hasil != null && hasil.titik == _tengah
+        ? hasil
+        : null;
+    final alamat = terbaca?.alamat;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Pilih Lokasi')),
@@ -58,25 +91,41 @@ class _PilihLokasiScreenState extends State<_PilihLokasiScreen> {
           ),
           Expanded(
             child: petaAktif
-                ? GoogleMap(
-                    initialCameraPosition: CameraPosition(
-                      target: LatLng(titikContoh.first.lat, titikContoh.first.lng),
-                      zoom: 15,
-                    ),
-                    onTap: (p) => setState(
-                      () => _dipilih = Titik(
-                        'Titik di peta',
-                        p.latitude,
-                        p.longitude,
-                      ),
-                    ),
-                    markers: {
-                      if (dipilih != null)
-                        Marker(
-                          markerId: const MarkerId('pilihan'),
-                          position: LatLng(dipilih.lat, dipilih.lng),
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      GoogleMap(
+                        initialCameraPosition: CameraPosition(
+                          target: _tengah,
+                          zoom: 15,
                         ),
-                    },
+                        zoomControlsEnabled: false, // geser dan cubit saja
+                        onMapCreated: (peta) {
+                          _peta = peta;
+                          _bacaAlamat(); // onCameraIdle belum tentu terpanggil
+                        },
+                        onCameraMoveStarted: () =>
+                            setState(() => _bergerak = true),
+                        onCameraMove: (posisi) => _tengah = posisi.target,
+                        onCameraIdle: () {
+                          setState(() => _bergerak = false);
+                          _bacaAlamat();
+                        },
+                      ),
+                      // Ujung pin (bukan tengah ikonnya) tepat di tengah peta.
+                      IgnorePointer(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 40),
+                            child: Icon(
+                              Icons.location_on,
+                              size: 48,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   )
                 : ListView(
                     children: [
@@ -94,11 +143,35 @@ class _PilihLokasiScreenState extends State<_PilihLokasiScreen> {
           if (petaAktif)
             Padding(
               padding: const EdgeInsets.all(16),
-              child: FilledButton(
-                onPressed: dipilih == null
-                    ? null
-                    : () => Navigator.of(context).pop(dipilih),
-                child: const Text('Pakai titik ini'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    terbaca == null
+                        ? 'Membaca alamat...'
+                        : alamat ??
+                              'Alamat titik ini tidak terbaca. '
+                                  'Geser sedikit titiknya.',
+                    style: terbaca != null && alamat == null
+                        ? TextStyle(color: Theme.of(context).colorScheme.error)
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  // Tanpa alamat titik tidak bisa dipakai, jadi ongkir pun
+                  // tidak dicek (jatah cek ongkir customer tidak berkurang).
+                  FilledButton(
+                    onPressed: terbaca == null || alamat == null
+                        ? null
+                        : () => Navigator.of(context).pop(
+                            Titik(
+                              alamat,
+                              terbaca.titik.latitude,
+                              terbaca.titik.longitude,
+                            ),
+                          ),
+                    child: const Text('Pakai titik ini'),
+                  ),
+                ],
               ),
             ),
         ],
@@ -131,6 +204,10 @@ class PetaRute extends StatelessWidget {
           target: LatLng(titik.first.lat, titik.first.lng),
           zoom: 14,
         ),
+        // Peta ada di dalam daftar: tanpa ini geseran diambil daftar, bukan peta.
+        gestureRecognizers: {
+          Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+        },
         markers: {
           for (final t in titik)
             Marker(

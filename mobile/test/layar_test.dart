@@ -45,6 +45,15 @@ void main() {
     expect(tujuanNotifikasi('tawaran_baru:7'), '/driver');
   });
 
+  test('notifikasi merchant dan driver membuka halamannya', () {
+    for (final jenis in ['pesanan_masuk', 'driver_tiba', 'pesanan_selesai']) {
+      expect(tujuanNotifikasi('$jenis:7'), '/merchant/pesanan', reason: jenis);
+    }
+    for (final jenis in ['kode_terverifikasi', 'antar_selesai']) {
+      expect(tujuanNotifikasi('$jenis:7'), '/driver', reason: jenis);
+    }
+  });
+
   test('tawaran terbaca sesuai bentuk dari server', () {
     final tawaran = tawaranContoh();
     expect(tawaran.ruas.first, 'Ke merchant: 1,2 km, 5 menit');

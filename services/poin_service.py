@@ -4,9 +4,11 @@
 # untuk memilih order mana yang ditawarkan lebih dulu dan ke driver mana.
 import json
 import logging
+import math
 import sqlite3
 import threading
 import time
+from collections import defaultdict, deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -19,7 +21,6 @@ _log = logging.getLogger(__name__)
 
 _POIN_AWAL = 100  # sekaligus batas atas; poin = 100 + SUM(riwayat_poin.perubahan)
 _DURASI_TAWARAN = timedelta(seconds=30)
-_BATAS_ONLINE = timedelta(minutes=2)  # driver online jika posisinya baru diperbarui
 _BATAS_TANPA_DRIVER = timedelta(minutes=5)  # sejak merchant konfirmasi, lalu batal
 _BATAS_TANPA_JAWABAN = timedelta(minutes=5)  # customer diam setelah driver batal
 _JEDA_SALAH_PENCET = timedelta(minutes=5)  # customer batal sejak driver ditugaskan
@@ -27,6 +28,9 @@ _BATAS_JARAK_METER = 20_000  # rute driver -> merchant -> customer
 _DETIK_PER_KM_KE_MERCHANT = 180  # batas waktu driver sampai merchant: 3 menit/km
 _MIN_KE_MERCHANT = timedelta(minutes=10)
 _JEDA_GAGAL_DETIK = 60  # pasangan order-driver yang rutenya gagal tidak dicoba ulang
+_GANTI_STATUS_MAKS = 6  # tekan Online/Offline dalam _JENDELA_GANTI_STATUS, lalu kunci
+_JENDELA_GANTI_STATUS = 600  # detik
+_KUNCI_GANTI_STATUS = 300  # detik
 
 # (order_id, driver_id) -> waktu monotonic kapan boleh dicoba lagi.
 # shortcut: disimpan di memori proses, hilang saat restart; cukup untuk satu server
@@ -39,6 +43,13 @@ _gagal: dict[tuple[int, int], float] = {}
 # shortcut: kunci hanya berlaku dalam satu proses; jalankan backend dengan
 # satu worker (uvicorn --workers 1), pindah ke kunci database jika butuh lebih.
 _kunci_bagikan = threading.Lock()
+
+# Waktu monotonic setiap tekan tombol Online/Offline per driver dan akhir kuncinya.
+# shortcut: di memori proses, jadi hilang saat backend restart dan hanya benar untuk
+# satu worker; pindahkan ke database jika backend memakai lebih dari satu worker.
+_ganti_status: defaultdict[int, deque[float]] = defaultdict(deque)
+_terkunci_sampai: dict[int, float] = {}
+_kunci_ganti_status = threading.Lock()  # endpoint sync berjalan di banyak thread
 
 # Fungsi pengirim notifikasi push, didaftarkan lewat atur_pengirim_push().
 _pengirim: Callable[[list[dict]], None] | None = None
@@ -184,6 +195,60 @@ def lewati_tawaran(driver_id: int, tawaran_id: int, conn=None) -> None:
             conn.close()
 
 
+def driver_offline(driver_id: int, conn=None) -> None:
+    """Driver memilih offline: posisinya dihapus sehingga tidak ditawari order lagi,
+    dan tawaran aktifnya langsung dibagikan ke driver berikutnya (tanpa sanksi).
+
+    Driver online lagi saat posisinya dikirim (lokasi_service.simpan_lokasi).
+    """
+    own_conn = conn is None
+    conn = conn or get_connection()
+    try:
+        with conn:
+            # Hanya baris driver: baris lokasi merchant adalah titik tokonya.
+            conn.execute(
+                "DELETE FROM lokasi_user WHERE user_id = ? "
+                "AND user_id IN (SELECT id FROM users WHERE role = 'driver')",
+                (driver_id,),
+            )
+            dilepas = conn.execute(
+                "UPDATE tawaran SET status = 'dilewati' "
+                "WHERE driver_id = ? AND status = 'aktif'",
+                (driver_id,),
+            ).rowcount
+        if dilepas:
+            bagikan_tawaran(conn)
+    finally:
+        if own_conn:
+            conn.close()
+
+
+def catat_ganti_status(driver_id: int) -> int | None:
+    """Hitung satu tekan tombol Online/Offline driver, untuk mencegah spam.
+
+    Tekan keenam dalam 10 menit tetap berlaku, lalu tombol terkunci 5 menit: hasilnya
+    lama kunci (detik), selain itu None. ValueError selama terkunci; tekan yang
+    ditolak tidak dihitung.
+    """
+    sekarang = time.monotonic()
+    with _kunci_ganti_status:
+        sisa = _terkunci_sampai.get(driver_id, 0) - sekarang
+        if sisa > 0:
+            raise ValueError(
+                "Status Online/Offline baru bisa diubah lagi dalam "
+                f"{math.ceil(sisa / 60)} menit."
+            )
+        jejak = _ganti_status[driver_id]
+        while jejak and jejak[0] <= sekarang - _JENDELA_GANTI_STATUS:
+            jejak.popleft()
+        jejak.append(sekarang)
+        if len(jejak) < _GANTI_STATUS_MAKS:
+            return None
+        jejak.clear()  # setelah kunci selesai, hitungan mulai dari nol
+        _terkunci_sampai[driver_id] = sekarang + _KUNCI_GANTI_STATUS
+        return _KUNCI_GANTI_STATUS
+
+
 def tandai_diterima(conn: sqlite3.Connection, driver_id: int, tawaran_id: int) -> int:
     """Tandai tawaran diterima dan kembalikan order_id-nya.
 
@@ -324,7 +389,7 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
         ).fetchall()
         # Dibaca sekali per putaran, bukan per order: driver yang bisa ditawari dan
         # pasangan order-driver yang pernah ditawarkan (status apa pun).
-        drivers = _driver_tersedia(conn, sekarang)
+        drivers = _driver_tersedia(conn)
         pernah = {
             (row[0], row[1])
             for row in conn.execute(
@@ -362,7 +427,8 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
             _log.warning("Rute order %s untuk driver %s gagal: %s", *kunci, error)
             continue
         jauh = rute["jarak_meter"] > _BATAS_JARAK_METER
-        # Keadaan bisa berubah selama rute dihitung, jadi syaratnya dicek ulang di sini.
+        # Keadaan bisa berubah selama rute dihitung (order batal, driver offline atau
+        # mendapat order), jadi syaratnya dicek ulang di sini.
         with conn:
             try:
                 cursor = conn.execute(
@@ -370,6 +436,7 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
                                              jarak_meter, durasi_detik, rute)
                         SELECT ?, ?, ?, ?, ?, ?, ?
                         WHERE ? IN ({_ORDER_MENUNGGU})
+                          AND ? IN (SELECT user_id FROM lokasi_user)
                           AND ? NOT IN (SELECT driver_id FROM orders
                                         WHERE status IN ('ditugaskan', 'diantar'))""",
                     (
@@ -381,6 +448,7 @@ def _bagikan_tawaran(conn: sqlite3.Connection) -> list[dict]:
                         json.dumps(rute["legs"]),
                         order["id"],
                         _teks(datetime.now()),
+                        driver["id"],
                         driver["id"],
                     ),
                 )
@@ -441,7 +509,7 @@ def _batalkan_tanpa_driver(conn: sqlite3.Connection, sekarang: datetime) -> list
         )
         if status == "dikonfirmasi":
             jenis, sebab = "tanpa_driver", "tidak ada driver"
-            isi = "Sedang tidak ada driver, coba lagi beberapa saat kemudian."
+            isi = "Sedang tidak ada driver."
         else:
             jenis, sebab = "tanpa_jawaban", "pencarian driver baru tidak dilanjutkan"
             isi = (
@@ -492,24 +560,24 @@ def _hukum_driver_telat(conn: sqlite3.Connection, sekarang: datetime) -> None:
             catat_poin(conn, order["driver_id"], "driver_telat", order["id"])
 
 
-def _driver_tersedia(conn: sqlite3.Connection, sekarang: datetime) -> list[sqlite3.Row]:
+def _driver_tersedia(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Driver diterima dan online yang tidak membawa order dan tidak sedang ditawari.
+
+    Online = punya baris lokasi_user (tombol Online), walau posisinya lama: status
+    hanya berubah lewat tombol Online/Offline, bukan karena HP ditutup.
 
     Poin tertinggi didahulukan; jika sama, yang paling lama tidak mendapat order.
     """
-    return conn.execute(
-        f"""SELECT u.id, ld.lat, ld.lng
+    return conn.execute(f"""SELECT u.id, ld.lat, ld.lng
             FROM users u JOIN lokasi_user ld ON ld.user_id = u.id
-            WHERE u.role = 'driver' AND ld.waktu >= ?
+            WHERE u.role = 'driver'
               AND {pendaftaran_service.status_terakhir_sql("u.id")} = 'diterima'
               AND u.id NOT IN (SELECT driver_id FROM orders
                                WHERE status IN ('ditugaskan', 'diantar'))
               AND u.id NOT IN (SELECT driver_id FROM tawaran WHERE status = 'aktif')
             ORDER BY {_poin_sql("u.id")} DESC,
                      (SELECT MAX(waktu_ditugaskan) FROM orders WHERE driver_id = u.id),
-                     u.id""",
-        (_teks(sekarang - _BATAS_ONLINE),),
-    ).fetchall()
+                     u.id""").fetchall()
 
 
 def _driver_terbaik(

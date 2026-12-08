@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../auth/auth_state.dart';
 import '../core/api_client.dart';
+import '../widgets/muat_data.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -46,7 +47,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (mounted) setState(() => _error = error.message);
     } catch (error) {
       debugPrint('Pendaftaran gagal: $error');
-      if (mounted) setState(() => _error = 'Pendaftaran gagal. Coba lagi.');
+      if (mounted) setState(() => _error = 'Pendaftaran gagal.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -99,7 +100,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),
-              Text(
+              TeksError(
                 _error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),

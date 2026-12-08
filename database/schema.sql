@@ -1,6 +1,6 @@
 -- database/schema.sql
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 4;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
+PRAGMA user_version = 6;  -- naikkan setiap schema berubah; get_connection() menolak DB versi lain
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,6 +122,33 @@ CREATE TABLE IF NOT EXISTS lokasi_user (
     waktu DATETIME NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
+
+-- Setiap penetapan titik toko: saat pendaftaran merchant diterima, lalu setiap pindah.
+-- Baris terakhir = awal hitungan 180 hari sebelum toko boleh pindah lagi
+-- (lokasi_user.waktu tidak bisa dipakai karena ikut berubah setiap titik disimpan).
+CREATE TABLE IF NOT EXISTS riwayat_lokasi_toko (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    merchant_id INTEGER NOT NULL,
+    lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
+    lng REAL NOT NULL CHECK (lng BETWEEN -180 AND 180),
+    alamat TEXT NOT NULL CHECK (trim(alamat) <> ''),
+    waktu DATETIME NOT NULL,
+    FOREIGN KEY (merchant_id) REFERENCES users(id)
+);
+
+-- Alamat tersimpan customer untuk pesanan antar, paling banyak 5 per customer
+-- (dijaga services/alamat_service.py). Pesanan tetap menyalin alamatnya sendiri.
+CREATE TABLE IF NOT EXISTS alamat_customer (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    nama TEXT NOT NULL CHECK (trim(nama) <> ''),  -- Rumah, Kos, Kantor, ...
+    alamat TEXT NOT NULL CHECK (trim(alamat) <> ''),
+    lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
+    lng REAL NOT NULL CHECK (lng BETWEEN -180 AND 180),
+    waktu DATETIME NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS alamat_per_customer ON alamat_customer (customer_id);
 
 -- Notifikasi order: satu order ditawarkan ke satu driver selama 30 detik.
 -- Order yang dilewati atau tidak direspons tidak ditawarkan lagi ke driver yang sama.
