@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../auth/auth_state.dart';
 import '../core/api_client.dart';
+import '../widgets/keadaan_kosong.dart';
 import '../widgets/muat_data.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -65,53 +66,55 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Daftar Customer')),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            TextFormField(
-              key: const Key('nama'),
-              controller: _nama,
-              decoration: const InputDecoration(labelText: 'Nama'),
-              validator: (value) =>
-                  (value ?? '').trim().isEmpty ? 'Nama wajib diisi.' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const Key('email'),
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Email'),
-              validator: (value) =>
-                  (value ?? '').contains('@') ? null : 'Email tidak valid.',
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const Key('password'),
-              controller: _password,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Password (minimal 8 karakter)',
+      body: LatarPelampung(
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              TextFormField(
+                key: const Key('nama'),
+                controller: _nama,
+                decoration: const InputDecoration(labelText: 'Nama'),
+                validator: (value) =>
+                    (value ?? '').trim().isEmpty ? 'Nama wajib diisi.' : null,
               ),
-              validator: _validatePassword,
-              onFieldSubmitted: (_) => _submit(),
-            ),
-            if (_error != null) ...[
               const SizedBox(height: 12),
-              TeksError(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              TextFormField(
+                key: const Key('email'),
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Email'),
+                validator: (value) =>
+                    (value ?? '').contains('@') ? null : 'Email tidak valid.',
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                key: const Key('password'),
+                controller: _password,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Password (minimal 8 karakter)',
+                ),
+                validator: _validatePassword,
+                onFieldSubmitted: (_) => _submit(),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                TeksError(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 24),
+              FilledButton(
+                key: const Key('submit'),
+                onPressed: _busy ? null : _submit,
+                child: Text(_busy ? 'Memproses...' : 'Daftar'),
               ),
             ],
-            const SizedBox(height: 24),
-            FilledButton(
-              key: const Key('submit'),
-              onPressed: _busy ? null : _submit,
-              child: Text(_busy ? 'Memproses...' : 'Daftar'),
-            ),
-          ],
+          ),
         ),
       ),
     );

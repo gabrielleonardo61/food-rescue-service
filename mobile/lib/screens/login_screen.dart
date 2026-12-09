@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../auth/auth_state.dart';
 import '../core/api_client.dart';
+import '../widgets/keadaan_kosong.dart';
 import '../widgets/muat_data.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -49,51 +50,53 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Masuk')),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            Image.asset(
-              'assets/logo/logo.png',
-              height: 72,
-              excludeFromSemantics: true,
-            ),
-            const SizedBox(height: 24),
-            TextFormField(
-              key: const Key('email'),
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Email'),
-              validator: (value) => (value ?? '').trim().isEmpty
-                  ? 'Email wajib diisi.'
-                  : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              key: const Key('password'),
-              controller: _password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password'),
-              validator: (value) =>
-                  (value ?? '').isEmpty ? 'Password wajib diisi.' : null,
-              onFieldSubmitted: (_) => _submit(),
-            ),
-            if (_error != null) ...[
+      body: LatarPelampung(
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              Image.asset(
+                'assets/logo/logo.png',
+                height: 72,
+                excludeFromSemantics: true,
+              ),
+              const SizedBox(height: 24),
+              TextFormField(
+                key: const Key('email'),
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Email'),
+                validator: (value) => (value ?? '').trim().isEmpty
+                    ? 'Email wajib diisi.'
+                    : null,
+              ),
               const SizedBox(height: 12),
-              TeksError(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              TextFormField(
+                key: const Key('password'),
+                controller: _password,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Password'),
+                validator: (value) =>
+                    (value ?? '').isEmpty ? 'Password wajib diisi.' : null,
+                onFieldSubmitted: (_) => _submit(),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                TeksError(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 24),
+              FilledButton(
+                key: const Key('submit'),
+                onPressed: _busy ? null : _submit,
+                child: Text(_busy ? 'Memproses...' : 'Masuk'),
               ),
             ],
-            const SizedBox(height: 24),
-            FilledButton(
-              key: const Key('submit'),
-              onPressed: _busy ? null : _submit,
-              child: Text(_busy ? 'Memproses...' : 'Masuk'),
-            ),
-          ],
+          ),
         ),
       ),
     );

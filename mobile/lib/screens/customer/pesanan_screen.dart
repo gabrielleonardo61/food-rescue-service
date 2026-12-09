@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/format.dart';
 import '../../customer/pesanan.dart';
+import '../../widgets/keadaan_kosong.dart';
+import '../../widgets/lencana.dart';
 import '../../widgets/muat_data.dart';
 import 'batal_pesanan.dart';
 
@@ -21,9 +23,18 @@ class PesananScreen extends StatelessWidget {
         ambil: () => ambilPesanan(api, '/pesanan'),
         selang: const Duration(seconds: 10),
         isi: (context, daftar, muatUlang) => [
-          if (daftar.isEmpty) const Text('Belum ada pesanan.'),
+          if (daftar.isEmpty)
+            KeadaanKosong(
+              'Belum ada pesanan.',
+              labelAksi: 'Cari makanan',
+              aksi: () => context.go('/customer'),
+            ),
           for (final p in daftar)
-            _KartuPesanan(key: ValueKey(p.id), pesanan: p, muatUlang: muatUlang),
+            _KartuPesanan(
+              key: ValueKey(p.id),
+              pesanan: p,
+              muatUlang: muatUlang,
+            ),
         ],
       ),
     );
@@ -71,7 +82,7 @@ class _KartuPesanan extends StatelessWidget {
             if (p.namaDriver != null) Text('Driver: ${p.namaDriver}'),
             Text('Total: ${rupiah(p.total)}'),
             const SizedBox(height: 8),
-            Text(p.labelStatus),
+            LencanaStatus(status: p.status, label: p.labelStatus),
             if (kode != null)
               Text(
                 'Kode pickup: $kode',
