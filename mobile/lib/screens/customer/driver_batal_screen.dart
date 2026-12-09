@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 
 import '../../core/api_client.dart';
 import '../../customer/pesanan.dart';
+import '../../widgets/formulir.dart';
+import '../../widgets/lencana.dart';
 import '../../widgets/muat_data.dart';
 import 'batal_pesanan.dart';
 
@@ -36,28 +38,47 @@ class DriverBatalScreen extends StatelessWidget {
             (p) => p.id == pesananId && p.status == 'menunggu_customer',
           );
           if (!menunggu) {
-            return const [Text('Pesanan ini sudah tidak menunggu jawaban.')];
+            return const [
+              KotakPesan(
+                jenis: JenisLencana.netral,
+                isi: Text('Pesanan ini sudah tidak menunggu jawaban.'),
+              ),
+            ];
           }
           return [
-            const Text(
-              'Lanjutkan mencari driver lain? Tanpa jawaban dalam 5 menit, '
-              'pesanan dibatalkan.',
-            ),
-            const SizedBox(height: 24),
-            TombolAksi(
-              label: 'Lanjutkan cari driver',
-              aksi: () => _kirim(context, 'lanjutkan'),
-            ),
-            const SizedBox(height: 8),
-            TombolAksi(
-              label: 'Batalkan pesanan',
-              utama: false,
-              aksi: () async {
-                if (!await konfirmasiBatal(context) || !context.mounted) {
-                  return;
-                }
-                await _kirim(context, 'batal');
-              },
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 14,
+                  children: [
+                    const KotakPesan(
+                      jenis: JenisLencana.peringatan,
+                      isi: Text(
+                        'Lanjutkan mencari driver lain? Tanpa jawaban dalam '
+                        '5 menit, pesanan dibatalkan.',
+                      ),
+                    ),
+                    TombolAksi(
+                      label: 'Lanjutkan cari driver',
+                      aksi: () => _kirim(context, 'lanjutkan'),
+                    ),
+                    TombolAksi(
+                      label: 'Batalkan pesanan',
+                      utama: false,
+                      aksi: () async {
+                        if (!await konfirmasiBatal(context) ||
+                            !context.mounted) {
+                          return;
+                        }
+                        await _kirim(context, 'batal');
+                      },
+                    ),
+                  ],
+                ),
+              ),
             ),
           ];
         },

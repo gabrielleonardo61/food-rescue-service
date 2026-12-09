@@ -8,13 +8,24 @@ import 'lencana.dart';
 /// Batas ambil pada kartu. Kurang dari 60 menit lagi dianggap mendesak.
 ({bool mendesak, String teks}) batasAmbil(DateTime batas, DateTime sekarang) {
   final sisa = batas.difference(sekarang);
-  if (sisa > Duration.zero && sisa < const Duration(minutes: 60)) {
-    final menit = (sisa.inSeconds / 60).ceil();
-    return (mendesak: true, teks: 'Berakhir $menit menit lagi');
+  // Dibulatkan ke atas dulu, supaya tidak pernah tampil "60 menit lagi".
+  final tersisa = (sisa.inSeconds / 60).ceil();
+  if (sisa > Duration.zero && tersisa < 60) {
+    return (mendesak: true, teks: 'Berakhir $tersisa menit lagi');
   }
   final jam = batas.hour.toString().padLeft(2, '0');
   final menit = batas.minute.toString().padLeft(2, '0');
   return (mendesak: false, teks: 'Ambil s.d. $jam.$menit');
+}
+
+/// Kategori adalah teks bebas ("Makanan", "makanan berat", "minuman"), jadi
+/// dicocokkan tanpa membedakan huruf besar.
+IconData ikonKategori(String? kategori) {
+  final k = kategori?.toLowerCase() ?? '';
+  if (k.startsWith('makanan')) return Icons.lunch_dining_rounded;
+  if (k.startsWith('minuman')) return Icons.local_cafe_rounded;
+  if (k.startsWith('snack')) return Icons.bakery_dining_rounded;
+  return Icons.restaurant_rounded;
 }
 
 /// Kartu listing surplus (komponen KartuMakanan di Design System). Seluruh kartu
@@ -151,12 +162,7 @@ class _Foto extends StatelessWidget {
     final ikon = ColoredBox(
       color: warna.primaryContainer,
       child: Icon(
-        switch (kategori) {
-          'Makanan' => Icons.lunch_dining_rounded,
-          'Minuman' => Icons.local_cafe_rounded,
-          'Snack' => Icons.bakery_dining_rounded,
-          _ => Icons.restaurant_rounded,
-        },
+        ikonKategori(kategori),
         size: 36,
         color: warna.onPrimaryContainer,
       ),

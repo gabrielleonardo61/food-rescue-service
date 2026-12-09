@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="160" height="120">
+  <ellipse cx="80" cy="62" rx="70" ry="56" fill="#ffe2db"/>
+  <ellipse cx="80" cy="106" rx="56" ry="4" fill="#7a1b10" opacity="0.14"/>
+  <rect x="36" y="40" width="88" height="66" rx="4" fill="#ffffff"/>
+  <!-- papan nama dengan cincin pelampung -->
+  <rect x="52" y="12" width="56" height="22" rx="6" fill="#7a1b10"/>
+  <circle cx="80" cy="23" r="6" fill="none" stroke="#ffffff" stroke-width="4"/>
+  <circle cx="80" cy="23" r="6" fill="none" stroke="#f2a516" stroke-width="4" stroke-dasharray="6.1 3.32" stroke-dashoffset="3.05"/>
+  <!-- kanopi bergaris -->
+  <rect x="30" y="34" width="100" height="10" rx="3" fill="#9e2a1f"/>
+  <g fill="#d23b2a">
+    <path d="M30 44h20v10a10 10 0 0 1-20 0z"/>
+    <path d="M70 44h20v10a10 10 0 0 1-20 0z"/>
+    <path d="M110 44h20v10a10 10 0 0 1-20 0z"/>
+  </g>
+  <g fill="#f2a516">
+    <path d="M50 44h20v10a10 10 0 0 1-20 0z"/>
+    <path d="M90 44h20v10a10 10 0 0 1-20 0z"/>
+  </g>
+  <!-- jendela etalase berisi makanan -->
+  <rect x="44" y="70" width="42" height="26" rx="4" fill="#fff1cc" stroke="#7a1b10" stroke-width="2.4"/>
+  <path d="M50 90a8 8 0 0 1 16 0z" fill="#f2a516"/>
+  <path d="M66 90a7 7 0 0 1 14 0z" fill="#2f7d4f"/>
+  <path d="M46 91h38" stroke="#7a1b10" stroke-width="2.4"/>
+  <!-- pintu -->
+  <rect x="94" y="68" width="22" height="38" rx="3" fill="#7a1b10"/>
+  <circle cx="99" cy="89" r="2" fill="#f2a516"/>
+</svg>

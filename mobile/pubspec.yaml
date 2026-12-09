@@ -75,6 +75,7 @@ flutter:
   # Variasi 2.0x/3.0x di subfolder dipilih otomatis sesuai kerapatan layar.
   assets:
     - assets/logo/
+    - assets/ilustrasi/
 
   # Plus Jakarta Sans dibundel (bukan diunduh saat berjalan) supaya tampil
   # tanpa internet. Bobot 600 dipakai satu widget, sisanya oleh tema.

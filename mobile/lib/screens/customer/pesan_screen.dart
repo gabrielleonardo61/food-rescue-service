@@ -226,144 +226,211 @@ class _PesanScreenState extends State<PesanScreen> {
     final jumlah = _jumlah > item.stok ? item.stok : _jumlah;
     final ongkir = _ongkir;
     final siapAntar = ongkir != null && _alamat.text.trim().isNotEmpty;
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
 
     return [
-      Text(
-        item.namaMenu,
-        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-      ),
-      Text('${item.namaMerchant} - ${rupiah(item.hargaKhusus)} per porsi'),
-      const SizedBox(height: 16),
-      Row(
-        children: [
-          const Expanded(child: Text('Jumlah')),
-          IconButton(
-            onPressed: jumlah > 1
-                ? () => setState(() => _jumlah = jumlah - 1)
-                : null,
-            icon: const Icon(Icons.remove),
+      Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  Text(item.namaMenu, style: tema.textTheme.headlineSmall),
+                  Text(
+                    '${item.namaMerchant} - ${rupiah(item.hargaKhusus)} per porsi',
+                    style: tema.textTheme.bodyMedium?.copyWith(
+                      color: w.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 1),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Jumlah', style: tema.textTheme.titleMedium),
+                  ),
+                  IconButton.outlined(
+                    onPressed: jumlah > 1
+                        ? () => setState(() => _jumlah = jumlah - 1)
+                        : null,
+                    icon: const Icon(Icons.remove),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Text('$jumlah', style: tema.textTheme.titleMedium),
+                  ),
+                  IconButton.outlined(
+                    onPressed: jumlah < item.stok
+                        ? () => setState(() => _jumlah = jumlah + 1)
+                        : null,
+                    icon: const Icon(Icons.add),
+                  ),
+                ],
+              ),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(
+                    value: 'ambil',
+                    icon: Icon(Icons.storefront_rounded),
+                    label: Text('Ambil sendiri'),
+                  ),
+                  ButtonSegment(
+                    value: 'antar',
+                    icon: Icon(Icons.two_wheeler_rounded),
+                    label: Text('Diantar'),
+                  ),
+                ],
+                selected: {_metode},
+                onSelectionChanged: (pilihan) {
+                  setState(() => _metode = pilihan.first);
+                  if (pilihan.first == 'antar' && _tersimpan == null) {
+                    _muatAlamat();
+                  }
+                },
+              ),
+            ],
           ),
-          Text('$jumlah'),
-          IconButton(
-            onPressed: jumlah < item.stok
-                ? () => setState(() => _jumlah = jumlah + 1)
-                : null,
-            icon: const Icon(Icons.add),
-          ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      SegmentedButton<String>(
-        segments: const [
-          ButtonSegment(value: 'ambil', label: Text('Ambil sendiri')),
-          ButtonSegment(value: 'antar', label: Text('Diantar')),
-        ],
-        selected: {_metode},
-        onSelectionChanged: (pilihan) {
-          setState(() => _metode = pilihan.first);
-          if (pilihan.first == 'antar' && _tersimpan == null) _muatAlamat();
-        },
+        ),
       ),
       if (antar) ...[
-        const SizedBox(height: 16),
-        if (_tersimpan case final daftar? when daftar.isNotEmpty) ...[
-          const Text(
-            'Alamat tersimpan',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          for (final a in daftar)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                a.id == _alamatDipilih
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-              ),
-              title: Text(a.nama),
-              subtitle: Text(
-                a.titik.nama,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => _pilihTitik(a.titik, alamatId: a.id),
-              trailing: IconButton(
-                tooltip: 'Hapus ${a.nama}',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () => _hapusAlamat(a),
-              ),
+        const SizedBox(height: 14),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                if (_tersimpan case final daftar? when daftar.isNotEmpty) ...[
+                  Text('Alamat tersimpan', style: tema.textTheme.titleMedium),
+                  for (final a in daftar)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        a.id == _alamatDipilih
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: a.id == _alamatDipilih ? w.primary : null,
+                      ),
+                      title: Text(a.nama),
+                      subtitle: Text(
+                        a.titik.nama,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => _pilihTitik(a.titik, alamatId: a.id),
+                      trailing: IconButton(
+                        tooltip: 'Hapus ${a.nama}',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => _hapusAlamat(a),
+                      ),
+                    ),
+                  const Divider(height: 1),
+                ],
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final titik = await pilihLokasi(context);
+                    if (titik == null || !mounted) return;
+                    await _pilihTitik(titik);
+                  },
+                  icon: const Icon(Icons.place_rounded),
+                  label: Text(
+                    _lokasi == null
+                        ? 'Pilih lokasi antar'
+                        : 'Ganti titik di peta',
+                  ),
+                ),
+                // Muncul setelah titik dipilih: alamat diisi dari titik dulu,
+                // baru boleh diubah. Memilih titik lain mengganti alamatnya.
+                if (_lokasi != null)
+                  TextField(
+                    controller: _alamat,
+                    minLines: 1,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'Alamat antar',
+                      helperText:
+                          'Terisi otomatis dari peta. Boleh ditambah nomor '
+                          'rumah atau patokan.',
+                      helperMaxLines: 2,
+                      errorText: _alamat.text.trim().isEmpty
+                          ? 'Alamat tidak boleh kosong.'
+                          : null,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                // Saat sudah 5, server menolak dengan pesan "Hapus salah satu
+                // dulu"; alamat lama tidak pernah tertimpa.
+                if (_lokasi != null && _alamatDipilih == null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed:
+                          _alamat.text.trim().isEmpty ? null : _simpanAlamat,
+                      icon: const Icon(Icons.bookmark_add_outlined),
+                      label: const Text('Simpan alamat ini'),
+                    ),
+                  ),
+                if (_errorOngkir case final pesan?)
+                  Text(pesan, style: TextStyle(color: w.error))
+                else if (_lokasi != null)
+                  Text(
+                    ongkir == null
+                        ? 'Menghitung ongkir...'
+                        : 'Ongkir: ${rupiah(ongkir)}',
+                    style: tema.textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+              ],
             ),
-          const SizedBox(height: 8),
-        ],
-        OutlinedButton.icon(
-          onPressed: () async {
-            final titik = await pilihLokasi(context);
-            if (titik == null || !mounted) return;
-            await _pilihTitik(titik);
-          },
-          icon: const Icon(Icons.place),
-          label: Text(
-            _lokasi == null ? 'Pilih lokasi antar' : 'Ganti titik di peta',
           ),
         ),
-        // Muncul setelah titik dipilih: alamat diisi dari titik dulu, baru boleh
-        // diubah. Memilih titik lain mengganti alamatnya.
-        if (_lokasi != null)
-          TextField(
-            controller: _alamat,
-            minLines: 1,
-            maxLines: 3,
-            decoration: InputDecoration(
-              labelText: 'Alamat antar',
-              helperText:
-                  'Terisi otomatis dari peta. Boleh ditambah nomor rumah '
-                  'atau patokan.',
-              helperMaxLines: 2,
-              errorText: _alamat.text.trim().isEmpty
-                  ? 'Alamat tidak boleh kosong.'
-                  : null,
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-        // Saat sudah 5, server menolak dengan pesan "Hapus salah satu dulu";
-        // alamat lama tidak pernah tertimpa.
-        if (_lokasi != null && _alamatDipilih == null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: _alamat.text.trim().isEmpty ? null : _simpanAlamat,
-              icon: const Icon(Icons.bookmark_add_outlined),
-              label: const Text('Simpan alamat ini'),
-            ),
-          ),
-        const SizedBox(height: 8),
-        if (_errorOngkir case final pesan?)
-          Text(
-            pesan,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          )
-        else if (_lokasi != null)
-          Text(
-            ongkir == null
-                ? 'Menghitung ongkir...'
-                : 'Ongkir: ${rupiah(ongkir)}',
-          ),
       ],
-      const SizedBox(height: 20),
-      Text(
-        'Total makanan: ${rupiah(item.hargaKhusus * jumlah)}',
-        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-      ),
-      if (antar && ongkir != null)
-        Text(
-          'Total dengan ongkir: ${rupiah(item.hargaKhusus * jumlah + ongkir)}',
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      const SizedBox(height: 14),
+      Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: [
+              Text(
+                'Total makanan: ${rupiah(item.hargaKhusus * jumlah)}',
+                style: tema.textTheme.titleMedium,
+              ),
+              if (antar && ongkir != null)
+                Text(
+                  'Total dengan ongkir: '
+                  '${rupiah(item.hargaKhusus * jumlah + ongkir)}',
+                  style: tema.textTheme.titleLarge?.copyWith(color: w.primary),
+                ),
+              const SizedBox(height: 8),
+              // Ongkir wajib tampil sebelum konfirmasi.
+              if (antar && !siapAntar)
+                const FilledButton(
+                  onPressed: null,
+                  child: Text('Konfirmasi Pesanan'),
+                )
+              else
+                TombolAksi(
+                  label: 'Konfirmasi Pesanan',
+                  aksi: () => _pesan(jumlah),
+                ),
+            ],
+          ),
         ),
-      const SizedBox(height: 16),
-      // Ongkir wajib tampil sebelum konfirmasi.
-      if (antar && !siapAntar)
-        const FilledButton(onPressed: null, child: Text('Konfirmasi Pesanan'))
-      else
-        TombolAksi(label: 'Konfirmasi Pesanan', aksi: () => _pesan(jumlah)),
+      ),
     ];
   }
 }
