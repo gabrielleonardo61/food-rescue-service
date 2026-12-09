@@ -12,6 +12,9 @@ import '../../core/lokasi.dart';
 import '../../customer/pesanan.dart';
 import '../../driver/driver.dart';
 import '../../driver/layanan_posisi.dart';
+import '../../widgets/formulir.dart';
+import '../../widgets/keadaan_kosong.dart';
+import '../../widgets/lencana.dart';
 import '../../widgets/muat_data.dart';
 import '../../widgets/peta.dart';
 import 'navigasi_tugas.dart';
@@ -384,23 +387,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       );
     }
 
+    final tema = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Beranda Driver'),
         actions: [
           IconButton(
             tooltip: 'Status pendaftaran',
-            icon: const Icon(Icons.badge),
+            icon: const Icon(Icons.badge_rounded),
             onPressed: () => context.push('/driver/pendaftaran'),
           ),
           IconButton(
             tooltip: 'Statistik',
-            icon: const Icon(Icons.bar_chart),
+            icon: const Icon(Icons.bar_chart_rounded),
             onPressed: () => context.push('/driver/statistik'),
           ),
           IconButton(
             tooltip: 'Keluar',
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
             onPressed: () => context.read<AuthState>().logout(),
           ),
         ],
@@ -411,31 +415,49 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
-            Text('Halo, $nama'),
-            SwitchListTile(
-              title: Text(_online ? 'Online' : 'Offline'),
-              subtitle: _bukaKunci != null
-                  ? Text(
-                      'Status bisa diubah lagi pukul ${jamBuka(_bukaKunci!)}.',
-                    )
-                  : posisi == null
-                  ? null
-                  : Text(
-                      'Posisi ${posisi.lat.toStringAsFixed(5)}, '
-                      '${posisi.lng.toStringAsFixed(5)}',
+            Text('Halo, $nama', style: tema.textTheme.headlineSmall),
+            const SizedBox(height: 12),
+            Card(
+              margin: EdgeInsets.zero,
+              child: SwitchListTile(
+                title: Row(
+                  children: [
+                    Text(_online ? 'Online' : 'Offline', style: tema.textTheme.titleMedium),
+                    const SizedBox(width: 8),
+                    Lencana(
+                      _online ? 'Siap antar' : 'Istirahat',
+                      jenis: _online ? JenisLencana.sukses : JenisLencana.netral,
                     ),
-              value: _online,
-              onChanged: _sibuk || _bukaKunci != null ? null : _aturOnline,
-            ),
-            if (_error case final pesan?)
-              Text(
-                pesan,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ],
+                ),
+                subtitle: _bukaKunci != null
+                    ? Text(
+                        'Status bisa diubah lagi pukul ${jamBuka(_bukaKunci!)}.',
+                      )
+                    : posisi == null
+                    ? const Text('Aktifkan untuk mulai menerima tawaran pengantaran.')
+                    : Text(
+                        'Posisi ${posisi.lat.toStringAsFixed(5)}, '
+                        '${posisi.lng.toStringAsFixed(5)}',
+                      ),
+                value: _online,
+                onChanged: _sibuk || _bukaKunci != null ? null : _aturOnline,
               ),
-            if (!_tawaranTersedia)
-              const Text('Tawaran order menunggu endpoint di server.'),
+            ),
+            if (_error case final pesan?) ...[
+              const SizedBox(height: 12),
+              KotakPesan(jenis: JenisLencana.galat, isi: Text(pesan)),
+            ],
+            if (!_tawaranTersedia) ...[
+              const SizedBox(height: 12),
+              const KotakPesan(
+                jenis: JenisLencana.peringatan,
+                isi: Text('Tawaran order menunggu endpoint di server.'),
+              ),
+            ],
             if (tawaran == null) ...[
-              const Text('Belum ada tugas aktif.'),
+              const SizedBox(height: 16),
+              const KeadaanKosong('Belum ada tugas aktif.'),
               if (kDebugMode)
                 OutlinedButton(
                   onPressed: () => _tampilkanTawaran(tawaranContoh()),
@@ -449,35 +471,76 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     );
   }
 
-  List<Widget> _kartuTawaran(Tawaran t) => [
-    const SizedBox(height: 12),
-    Text('Tawaran berakhir dalam $_sisaDetik detik'),
-    LinearProgressIndicator(
-      value: t.batasDetik > 0 ? _sisaDetik / t.batasDetik : 0,
-    ),
-    Text(
-      '${t.namaMenu} x${t.jumlah}',
-      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-    ),
-    Text('Berat: ${t.beratTotalGram ?? '-'} gram'),
-    Text('Merchant: ${t.namaMerchant}, ${t.alamatMerchant}'),
-    Text('Antar ke: ${t.alamatAntar}'),
-    Text('Pendapatan: ${rupiah(t.pendapatan)}'),
-    ...t.ruas.map(Text.new),
-    // Kunci: tanpa ini peta dibuat ulang (berkedip) tiap ada baris di atasnya
-    // yang muncul atau hilang, misalnya pesan error saat polling gagal.
-    PetaRute(
-      key: ValueKey('tawaran ${t.id}'),
-      polylines: t.polylines,
-      titik: [t.merchant, t.customer],
-    ),
-    TombolAksi(label: 'Terima', aksi: () => _jawabTawaran(t, 'terima')),
-    TombolAksi(
-      label: 'Lewati',
-      utama: false,
-      aksi: () => _jawabTawaran(t, 'lewati'),
-    ),
-  ];
+  List<Widget> _kartuTawaran(Tawaran t) {
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
+    return [
+      const SizedBox(height: 14),
+      Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 10,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Tawaran berakhir dalam $_sisaDetik detik',
+                    style: tema.textTheme.labelLarge?.copyWith(color: w.primary),
+                  ),
+                  Lencana(
+                    'Pendapatan: ${rupiah(t.pendapatan)}',
+                    jenis: JenisLencana.sukses,
+                  ),
+                ],
+              ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: t.batasDetik > 0 ? _sisaDetik / t.batasDetik : 0,
+                  minHeight: 8,
+                ),
+              ),
+              Text(
+                '${t.namaMenu} x${t.jumlah}',
+                style: tema.textTheme.titleLarge,
+              ),
+              Text('Berat: ${t.beratTotalGram ?? '-'} gram'),
+              Text('Merchant: ${t.namaMerchant}, ${t.alamatMerchant}'),
+              Text('Antar ke: ${t.alamatAntar}'),
+              for (final r in t.ruas)
+                Text(
+                  r,
+                  style: tema.textTheme.bodyMedium?.copyWith(
+                    color: w.onSurfaceVariant,
+                  ),
+                ),
+              // Kunci: tanpa ini peta dibuat ulang (berkedip) tiap ada baris di
+              // atasnya yang muncul atau hilang, misalnya pesan error saat
+              // polling gagal.
+              PetaRute(
+                key: ValueKey('tawaran ${t.id}'),
+                polylines: t.polylines,
+                titik: [t.merchant, t.customer],
+              ),
+              TombolAksi(
+                label: 'Terima',
+                aksi: () => _jawabTawaran(t, 'terima'),
+              ),
+              TombolAksi(
+                label: 'Lewati',
+                utama: false,
+                aksi: () => _jawabTawaran(t, 'lewati'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
 
   /// Bagian bawah layar navigasi; digulir jika tidak muat.
   Widget _panelTugas(Pesanan t, bool sampai) {

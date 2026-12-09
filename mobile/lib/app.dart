@@ -61,6 +61,10 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
       child: MaterialApp.router(
         title: 'FoodRescue',
         theme: buatTema(),
+        // Supaya pemilih tanggal/jam dan teks bawaan Material berbahasa Indonesia.
+        locale: const Locale('id'),
+        supportedLocales: const [Locale('id')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         routerConfig: _router,
         builder: (context, child) => IntroLogo(child: child!),
       ),
