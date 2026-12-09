@@ -144,7 +144,8 @@ ThemeData buatTema() {
 
 // Skala huruf Design System. Jarak antarhuruf bawaan Material (0,1-0,5)
 // terlalu renggang untuk Plus Jakarta Sans, jadi dibuat 0 seperti di desain.
-// titleMedium juga dipakai DropdownButtonFormField untuk nilai terpilih.
+// DropdownButtonFormField memakai titleMedium bila tidak diberi `style`,
+// jadi tiap dropdown diberi bodyLarge supaya sama dengan kolom isian.
 TextTheme _teks(TextTheme t) => t.copyWith(
   displaySmall: t.displaySmall?.copyWith(
     fontSize: 32,

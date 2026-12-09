@@ -1,9 +1,11 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api_client.dart';
 import '../../customer/dampak.dart';
 import '../../widgets/grafik_batang.dart';
+import '../../widgets/keadaan_kosong.dart';
 import '../../widgets/muat_data.dart';
 
 /// Food Impact Tracker: makanan yang diselamatkan customer, total sejak awal dan
@@ -20,14 +22,19 @@ class DampakScreen extends StatelessWidget {
       body: MuatData<Dampak>(
         ambil: () => ambilDampak(api),
         isi: (context, dampak, _) => [
-          Text(
-            dampak.totalPorsi == 0
-                ? 'Belum ada makanan yang Anda selamatkan. Setiap pesanan '
-                      'yang selesai akan tercatat di sini.'
-                : 'Anda sudah menyelamatkan ${dampak.totalPorsi} porsi '
-                      'makanan dari terbuang.',
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
+          if (dampak.totalPorsi == 0)
+            KeadaanKosong(
+              'Belum ada makanan yang Anda selamatkan. Setiap pesanan '
+              'yang selesai akan tercatat di sini.',
+              labelAksi: 'Cari makanan',
+              aksi: () => context.go('/customer'),
+            )
+          else
+            Text(
+              'Anda sudah menyelamatkan ${dampak.totalPorsi} porsi '
+              'makanan dari terbuang.',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
           const SizedBox(height: 12),
           Row(
             children: [

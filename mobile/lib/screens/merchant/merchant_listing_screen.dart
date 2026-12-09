@@ -114,6 +114,7 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
               isi: (context, listing, muatUlang) => [
                 if (_error != null) Text(_error!),
                 DropdownButtonFormField<int>(
+                  style: Theme.of(context).textTheme.bodyLarge,
                   initialValue: _menuId,
                   decoration: const InputDecoration(labelText: 'Menu'),
                   items: [
@@ -141,6 +142,7 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
                   ),
                 ),
                 DropdownButtonFormField<int>(
+                  style: Theme.of(context).textTheme.bodyLarge,
                   initialValue: _jam,
                   decoration: const InputDecoration(labelText: 'Batas ambil'),
                   items: [

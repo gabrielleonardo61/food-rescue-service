@@ -429,6 +429,7 @@ class _MerchantProductionScreenState
             )
           else
             DropdownButtonFormField<ProductionMenu>(
+              style: Theme.of(context).textTheme.bodyLarge,
               initialValue: _selectedMenu,
               decoration: const InputDecoration(
                 labelText: 'Pilih menu',

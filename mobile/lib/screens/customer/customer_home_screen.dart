@@ -6,6 +6,7 @@ import '../../auth/auth_state.dart';
 import '../../core/api_client.dart';
 import '../../core/lokasi.dart';
 import '../../customer/beranda.dart';
+import '../../widgets/kartu_makanan.dart';
 import '../../widgets/muat_data.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
@@ -65,6 +66,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         // Lokasi baru dipakai: dimuat ulang supaya Terdekat terisi.
         key: ValueKey(_lokasi),
         ambil: () => ambilBeranda(api, _lokasi),
+        // "Berakhir N menit lagi" tidak boleh basi, dan listing lewat batas hilang.
+        selang: const Duration(minutes: 1),
         isi: (context, beranda, muatUlang) => [
           Text(
             'Halo, $nama',
@@ -105,38 +108,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       ...daftar.map((item) => _kartu(item, muatUlang)),
   ];
 
-  Widget _kartu(ListingBeranda item, Future<void> Function() muatUlang) {
-    final jam = item.batasPengambilan.hour.toString().padLeft(2, '0');
-    final menit = item.batasPengambilan.minute.toString().padLeft(2, '0');
-    final jarak = item.jarakMeter;
-    final jarakTeks = jarak == null
-        ? ''
-        : ' - ${(jarak / 1000).toStringAsFixed(1)} km';
-
-    return Card(
-      child: ListTile(
+  Widget _kartu(ListingBeranda item, Future<void> Function() muatUlang) =>
+      KartuMakanan(
+        item: item,
+        sekarang: DateTime.now(),
         onTap: () async {
           await context.push('/customer/pesan/${item.listingId}');
           if (mounted) await muatUlang(); // stok bisa sudah berubah
         },
-        title: Text(item.namaMenu),
-        subtitle: Text(
-          '${item.namaMerchant}$jarakTeks\n'
-          'Stok ${item.stok}, ambil sebelum $jam.$menit',
-        ),
-        isThreeLine: true,
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              'Rp${item.hargaKhusus}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Text('Hemat ${item.diskonPersen}%'),
-          ],
-        ),
-      ),
-    );
-  }
+      );
 }
