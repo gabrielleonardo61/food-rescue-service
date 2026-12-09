@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/format.dart';
 import '../../customer/pesanan.dart';
+import '../../widgets/keadaan_kosong.dart';
+import '../../widgets/lencana.dart';
 import '../../widgets/muat_data.dart';
 
 class MerchantOrdersScreen extends StatefulWidget {
@@ -42,10 +44,7 @@ class _MerchantOrdersScreenState extends State<MerchantOrdersScreen> {
     Future<void> Function() muatUlang,
   ) async {
     final api = context.read<ApiClient>();
-    await jalankanAksi(
-      context,
-      () => api.post('/merchant/pesanan/$id/$aksi'),
-    );
+    await jalankanAksi(context, () => api.post('/merchant/pesanan/$id/$aksi'));
     await muatUlang();
   }
 
@@ -72,7 +71,7 @@ class _MerchantOrdersScreenState extends State<MerchantOrdersScreen> {
             aksi: () => _verifikasi(muatUlang),
           ),
           const SizedBox(height: 16),
-          if (daftar.isEmpty) const Text('Belum ada pesanan.'),
+          if (daftar.isEmpty) const KeadaanKosong('Belum ada pesanan.'),
           for (final p in daftar) _kartu(p, muatUlang),
         ],
       ),
@@ -95,7 +94,8 @@ class _MerchantOrdersScreenState extends State<MerchantOrdersScreen> {
           Text(p.diantar ? 'Diantar ke ${p.alamatAntar}' : 'Ambil sendiri'),
           if (p.namaDriver != null) Text('Driver: ${p.namaDriver}'),
           Text(rupiah(p.hargaKhusus * p.jumlah)),
-          Text(p.labelStatus),
+          const SizedBox(height: 4),
+          LencanaStatus(status: p.status, label: p.labelStatus),
           if (p.status == 'pending')
             Row(
               children: [

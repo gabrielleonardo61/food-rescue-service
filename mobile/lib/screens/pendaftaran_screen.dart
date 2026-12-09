@@ -379,6 +379,7 @@ class _FormMitraScreenState extends State<FormMitraScreen> {
               ),
             if (_merchant) ...[
               DropdownButtonFormField<String>(
+                style: Theme.of(context).textTheme.bodyLarge,
                 initialValue: _jenis,
                 decoration: const InputDecoration(labelText: 'Jenis usaha'),
                 items: [

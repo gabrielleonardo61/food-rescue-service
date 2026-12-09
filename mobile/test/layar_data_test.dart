@@ -153,7 +153,12 @@ void main() {
     expect(diminta.last.queryParameters, {'lat': '-6.25', 'lng': '106.82'});
     expect(find.text('Terdekat'), findsOneWidget);
     expect(find.text('Bakso Dekat'), findsOneWidget);
-    expect(find.text('Warung - 0.4 km\nStok 3, ambil sebelum 20.00'), findsOne);
+    expect(find.text('Warung · 400 m'), findsOne);
+    expect(find.text('Sisa 3 porsi'), findsNWidgets(4));
+    expect(find.text('Ambil s.d. 20.00'), findsNWidgets(4));
+    expect(find.text('Rp5.000'), findsNWidgets(4));
+    expect(find.text('Rp10.000'), findsNWidgets(4));
+    expect(find.text('Hemat 50%'), findsNWidgets(4));
     expect(find.text('Izinkan lokasi untuk melihat Terdekat'), findsNothing);
   });
 
