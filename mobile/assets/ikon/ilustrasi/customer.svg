@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="160" height="120">
+  <ellipse cx="80" cy="62" rx="70" ry="56" fill="#ffe2db"/>
+  <ellipse cx="80" cy="108" rx="42" ry="4" fill="#7a1b10" opacity="0.14"/>
+  <!-- roti, daun, dan sayur mencuat dari kantong -->
+  <rect x="86" y="12" width="16" height="52" rx="8" fill="#f2a516" transform="rotate(16 94 38)"/>
+  <g stroke="#9a6407" stroke-width="2.4" stroke-linecap="round">
+    <path d="M92 22l9 2M89 31l9 2M87 40l9 2"/>
+  </g>
+  <path d="M66 52C46 46 44 24 50 18c14 2 24 14 18 34z" fill="#2f7d4f"/>
+  <path d="M52 22l14 26" stroke="#dcf2e3" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <circle cx="76" cy="42" r="11" fill="#a8123e"/>
+  <path d="M76 31c1-5 4-7 8-7" stroke="#14532d" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  <!-- kantong -->
+  <path d="M48 46h64l-5 56a7 7 0 0 1-7 6H60a7 7 0 0 1-7-6z" fill="#d23b2a"/>
+  <path d="M48 46h64l-1 9H49z" fill="#9e2a1f"/>
+  <!-- cincin pelampung, tanda merek -->
+  <circle cx="80" cy="79" r="13" fill="none" stroke="#ffffff" stroke-width="8"/>
+  <circle cx="80" cy="79" r="13" fill="none" stroke="#f2a516" stroke-width="8" stroke-dasharray="13.3 7.12" stroke-dashoffset="6.65"/>
+</svg>

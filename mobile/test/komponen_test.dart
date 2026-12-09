@@ -50,7 +50,16 @@ void main() {
       pada(const Duration(minutes: 24, seconds: 1)).teks,
       'Berakhir 25 menit lagi',
     );
+    expect(pada(const Duration(minutes: 59, seconds: 30)).mendesak, isFalse);
     expect(pada(Duration.zero).mendesak, isFalse);
+  });
+
+  test('ikon kategori mengenali ejaan dari database dan form menu', () {
+    expect(ikonKategori('makanan berat'), Icons.lunch_dining_rounded);
+    expect(ikonKategori('Makanan'), Icons.lunch_dining_rounded);
+    expect(ikonKategori('minuman'), Icons.local_cafe_rounded);
+    expect(ikonKategori('Snack'), Icons.bakery_dining_rounded);
+    expect(ikonKategori(null), Icons.restaurant_rounded);
   });
 
   test('setiap status pesanan punya ikon dan warna sesuai artinya', () {

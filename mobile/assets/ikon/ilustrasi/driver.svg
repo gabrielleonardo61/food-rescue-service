@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="160" height="120">
+  <ellipse cx="80" cy="62" rx="70" ry="56" fill="#ffe2db"/>
+  <ellipse cx="82" cy="104" rx="56" ry="4" fill="#7a1b10" opacity="0.14"/>
+  <!-- garis kecepatan -->
+  <g stroke="#d23b2a" stroke-width="3" stroke-linecap="round" opacity="0.55">
+    <path d="M14 52h14M8 64h22M18 76h12"/>
+  </g>
+  <!-- kotak antar -->
+  <rect x="32" y="32" width="42" height="38" rx="7" fill="#f2a516"/>
+  <rect x="32" y="40" width="42" height="4" fill="#9a6407" opacity="0.35"/>
+  <circle cx="53" cy="56" r="8" fill="none" stroke="#ffffff" stroke-width="5"/>
+  <circle cx="53" cy="56" r="8" fill="none" stroke="#d23b2a" stroke-width="5" stroke-dasharray="8.2 4.37" stroke-dashoffset="4.1"/>
+  <!-- badan motor -->
+  <path d="M38 88c0-12 10-18 22-18h20c4 0 6 3 8 7l4 8h14l7-38h10l-1 8-9 34c-1 4-4 6-8 6H38z" fill="#d23b2a"/>
+  <rect x="56" y="64" width="30" height="8" rx="4" fill="#231917"/>
+  <path d="M106 47h16" stroke="#231917" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="121" cy="54" r="5" fill="#fff1cc" stroke="#7a1b10" stroke-width="2"/>
+  <!-- roda -->
+  <g fill="#231917"><circle cx="50" cy="90" r="14"/><circle cx="116" cy="90" r="14"/></g>
+  <g fill="#ffffff"><circle cx="50" cy="90" r="5.5"/><circle cx="116" cy="90" r="5.5"/></g>
+</svg>

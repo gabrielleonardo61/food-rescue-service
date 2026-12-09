@@ -68,19 +68,29 @@ class PublicHomeScreen extends StatelessWidget {
                     'Selamatkan makanan surplus di sekitarmu.',
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: () => context.go('/login'),
-                    child: const Text('Masuk'),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: () => context.go('/daftar'),
-                    child: const Text('Daftar sebagai customer'),
-                  ),
-                  TextButton(
-                    onPressed: () => context.go('/mitra'),
-                    child: const Text('Daftar merchant atau driver'),
+                  const SizedBox(height: 28),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FilledButton(
+                          onPressed: () => context.go('/login'),
+                          child: const Text('Masuk'),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: () => context.go('/daftar'),
+                          child: const Text('Daftar sebagai customer'),
+                        ),
+                        const SizedBox(height: 12),
+                        TextButton.icon(
+                          onPressed: () => context.go('/mitra'),
+                          icon: const Icon(Icons.storefront_outlined, size: 20),
+                          label: const Text('Daftar merchant atau driver'),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -236,30 +246,33 @@ class _MerchantDashboardScreenState
     int value,
     IconData icon,
   ) {
-    return SizedBox(
-      width: 155,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                icon,
-                size: 26,
-                color: Theme.of(context).colorScheme.primary,
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: w.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
               ),
-              const SizedBox(height: 12),
-              Text(
-                value.toString(),
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                ),
+              child: Icon(icon, size: 22, color: w.onPrimaryContainer),
+            ),
+            const SizedBox(height: 12),
+            Text(value.toString(), style: tema.textTheme.headlineSmall),
+            const SizedBox(height: 2),
+            Text(
+              title,
+              style: tema.textTheme.bodyMedium?.copyWith(
+                color: w.onSurfaceVariant,
               ),
-              Text(title),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -272,17 +285,19 @@ class _MerchantDashboardScreenState
     required IconData icon,
     required String route,
   }) {
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
     return Card(
+      margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         leading: CircleAvatar(
+          backgroundColor: w.primaryContainer,
+          foregroundColor: w.onPrimaryContainer,
           child: Icon(icon),
         ),
-        title: Text(
-          title,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
+        title: Text(title, style: tema.textTheme.titleMedium),
         subtitle: Text(description),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () async {
           await context.push(route);
           // Menu atau catatan produksi mungkin berubah di halaman tadi.
@@ -332,68 +347,69 @@ class _MerchantDashboardScreenState
   }
 
   Widget _buildDashboardContent(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text(
-          'Selamat datang, ${widget.nama}!',
-          style: const TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
+    final tema = Theme.of(context);
+    return RefreshIndicator(
+      onRefresh: _loadDashboard,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('Selamat datang, ${widget.nama}!', style: tema.textTheme.headlineSmall),
+          const SizedBox(height: 4),
+          Text(
+            'Pantau menu dan aktivitas surplus tokomu.',
+            style: tema.textTheme.bodyMedium?.copyWith(
+              color: tema.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Pantau menu dan aktivitas surplus tokomu.',
-        ),
-        const SizedBox(height: 24),
-        const Text(
-          'Ringkasan Toko',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
+          const SizedBox(height: 20),
+          Text('Ringkasan Toko', style: tema.textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildSummaryCard(
+                  context,
+                  'Menu Aktif',
+                  _menuAktif,
+                  Icons.restaurant_menu_rounded,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildSummaryCard(
+                  context,
+                  'Produksi',
+                  _totalProduksi,
+                  Icons.restaurant_rounded,
+                ),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _buildSummaryCard(
-              context,
-              'Menu Aktif',
-              _menuAktif,
-              Icons.restaurant_menu,
-            ),
-            _buildSummaryCard(
-              context,
-              'Produksi',
-              _totalProduksi,
-              Icons.restaurant,
-            ),
-            _buildSummaryCard(
-              context,
-              'Terjual',
-              _totalTerjual,
-              Icons.shopping_bag,
-            ),
-            _buildSummaryCard(
-              context,
-              'Surplus',
-              _totalSurplus,
-              Icons.inventory_2,
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        const Text(
-          'Kelola Toko',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildSummaryCard(
+                  context,
+                  'Terjual',
+                  _totalTerjual,
+                  Icons.shopping_bag_rounded,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildSummaryCard(
+                  context,
+                  'Surplus',
+                  _totalSurplus,
+                  Icons.inventory_2_rounded,
+                ),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(height: 8),
+          const SizedBox(height: 24),
+          Text('Kelola Toko', style: tema.textTheme.titleLarge),
+          const SizedBox(height: 10),
         _buildNavigationCard(
           context,
           title: 'Kelola Menu',
@@ -443,28 +459,24 @@ class _MerchantDashboardScreenState
           icon: Icons.badge,
           route: '/merchant/pendaftaran',
         ),
-        const SizedBox(height: 24),
-        const Text(
-          'Aktivitas Produksi',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
+          const SizedBox(height: 16),
+          Text('Aktivitas Produksi', style: tema.textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: _activities.isEmpty
+                  ? const Text('Belum ada data aktivitas produksi.')
+                  : Column(
+                      children: _activities
+                          .map((activity) => _buildActivity(context, activity))
+                          .toList(),
+                    ),
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: _activities.isEmpty
-                ? const Text('Belum ada data aktivitas produksi.')
-                : Column(
-                    children: _activities
-                        .map((activity) => _buildActivity(context, activity))
-                        .toList(),
-                  ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
