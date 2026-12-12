@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api_client.dart';
+import '../../core/format.dart';
 import '../../widgets/muat_data.dart';
 
 class MerchantMenuScreen extends StatefulWidget {
@@ -134,6 +135,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                      style: Theme.of(context).textTheme.bodyLarge,
                       initialValue: kategori,
                       decoration: const InputDecoration(
                         labelText: 'Kategori',
@@ -348,23 +350,6 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
     }
   }
 
-  String _formatRupiah(int harga) {
-    final value = harga.toString();
-    final buffer = StringBuffer();
-
-    for (int i = 0; i < value.length; i++) {
-      buffer.write(value[i]);
-
-      final remaining = value.length - i - 1;
-
-      if (remaining > 0 && remaining % 3 == 0) {
-        buffer.write('.');
-      }
-    }
-
-    return 'Rp$buffer';
-  }
-
   @override
   Widget build(BuildContext context) {
     final activeMenus = _menus
@@ -512,7 +497,7 @@ class _MerchantMenuScreenState extends State<MerchantMenuScreen> {
             Text(menu.kategori),
             const SizedBox(height: 8),
             Text(
-              _formatRupiah(menu.harga),
+              rupiah(menu.harga),
               style: const TextStyle(
                 fontWeight: FontWeight.w600,
                 fontSize: 15,

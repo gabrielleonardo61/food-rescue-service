@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/format.dart';
 import '../../customer/pesanan.dart';
+import '../../widgets/keadaan_kosong.dart';
+import '../../widgets/lencana.dart';
 import '../../widgets/muat_data.dart';
 import 'batal_pesanan.dart';
 
@@ -21,9 +23,18 @@ class PesananScreen extends StatelessWidget {
         ambil: () => ambilPesanan(api, '/pesanan'),
         selang: const Duration(seconds: 10),
         isi: (context, daftar, muatUlang) => [
-          if (daftar.isEmpty) const Text('Belum ada pesanan.'),
+          if (daftar.isEmpty)
+            KeadaanKosong(
+              'Belum ada pesanan.',
+              labelAksi: 'Cari makanan',
+              aksi: () => context.go('/customer'),
+            ),
           for (final p in daftar)
-            _KartuPesanan(key: ValueKey(p.id), pesanan: p, muatUlang: muatUlang),
+            _KartuPesanan(
+              key: ValueKey(p.id),
+              pesanan: p,
+              muatUlang: muatUlang,
+            ),
         ],
       ),
     );
@@ -55,45 +66,118 @@ class _KartuPesanan extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = pesanan;
     final kode = p.kodeYangTampil;
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
 
     return Card(
+      margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '${p.namaMenu} x${p.jumlah}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        '${p.namaMenu} x${p.jumlah}',
+                        style: tema.textTheme.titleMedium,
+                      ),
+                      Text(
+                        p.namaMerchant,
+                        style: tema.textTheme.bodyMedium?.copyWith(
+                          color: w.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  rupiah(p.total),
+                  style: tema.textTheme.titleMedium?.copyWith(color: w.primary),
+                ),
+              ],
             ),
-            Text(p.namaMerchant),
-            Text(p.diantar ? 'Diantar ke ${p.alamatAntar}' : 'Ambil sendiri'),
-            if (p.namaDriver != null) Text('Driver: ${p.namaDriver}'),
-            Text('Total: ${rupiah(p.total)}'),
-            const SizedBox(height: 8),
-            Text(p.labelStatus),
-            if (kode != null)
-              Text(
-                'Kode pickup: $kode',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(
+                  p.diantar
+                      ? Icons.two_wheeler_rounded
+                      : Icons.storefront_rounded,
+                  size: 16,
+                  color: w.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    p.diantar
+                        ? 'Diantar ke ${p.alamatAntar}'
+                        : 'Ambil sendiri',
+                    style: tema.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            if (p.namaDriver != null) ...[
+              const SizedBox(height: 4),
+              Text('Driver: ${p.namaDriver}', style: tema.textTheme.bodyMedium),
+            ],
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: LencanaStatus(status: p.status, label: p.labelStatus),
+            ),
+            if (kode != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: w.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.qr_code_2_rounded, color: w.onPrimaryContainer),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Kode pickup: $kode',
+                        style: tema.textTheme.titleMedium?.copyWith(
+                          color: w.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            if (p.status == 'menunggu_customer')
+            ],
+            if (p.status == 'menunggu_customer') ...[
+              const SizedBox(height: 12),
               FilledButton(
                 onPressed: () async {
                   await context.push('/customer/pesanan/${p.id}/driver-batal');
                   await muatUlang();
                 },
                 child: const Text('Pilih tindakan'),
-              )
-            else if (p.bisaDibatalkan)
+              ),
+            ] else if (p.bisaDibatalkan) ...[
+              const SizedBox(height: 12),
               TombolAksi(
                 label: 'Batalkan pesanan',
                 utama: false,
                 aksi: () => _batalkan(context),
               ),
+            ],
           ],
         ),
       ),

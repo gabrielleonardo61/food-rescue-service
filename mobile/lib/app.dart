@@ -5,7 +5,9 @@ import 'package:provider/provider.dart';
 import 'auth/auth_state.dart';
 import 'core/api_client.dart';
 import 'core/notifikasi.dart';
+import 'core/tema.dart';
 import 'router.dart';
+import 'widgets/intro_logo.dart';
 
 class FoodRescueApp extends StatefulWidget {
   const FoodRescueApp({
@@ -58,10 +60,13 @@ class _FoodRescueAppState extends State<FoodRescueApp> {
       ],
       child: MaterialApp.router(
         title: 'FoodRescue',
-        theme: ThemeData(
-          colorSchemeSeed: const Color(0xFF18845F),
-        ),
+        theme: buatTema(),
+        // Supaya pemilih tanggal/jam dan teks bawaan Material berbahasa Indonesia.
+        locale: const Locale('id'),
+        supportedLocales: const [Locale('id')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         routerConfig: _router,
+        builder: (context, child) => IntroLogo(child: child!),
       ),
     );
   }

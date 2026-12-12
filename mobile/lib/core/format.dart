@@ -12,3 +12,12 @@ String rupiah(int nilai) {
 String tanggalIso(DateTime t) =>
     '${t.year}-${t.month.toString().padLeft(2, '0')}-'
     '${t.day.toString().padLeft(2, '0')}';
+
+const _bulan = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', //
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+/// Contoh: 1 Januari 2027.
+String tanggalPanjang(DateTime t) =>
+    '${t.day} ${_bulan[t.month - 1]} ${t.year}';

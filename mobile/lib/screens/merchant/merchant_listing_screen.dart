@@ -4,6 +4,9 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/format.dart';
 import '../../merchant/toko.dart';
+import '../../widgets/formulir.dart';
+import '../../widgets/keadaan_kosong.dart';
+import '../../widgets/lencana.dart';
 import '../../widgets/muat_data.dart';
 
 class MerchantListingScreen extends StatefulWidget {
@@ -104,6 +107,8 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
   @override
   Widget build(BuildContext context) {
     final api = context.read<ApiClient>();
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Listing Surplus')),
@@ -112,60 +117,89 @@ class _MerchantListingScreenState extends State<MerchantListingScreen> {
           : MuatData<List<ListingToko>>(
               ambil: () => ambilListingToko(api),
               isi: (context, listing, muatUlang) => [
-                if (_error != null) Text(_error!),
-                DropdownButtonFormField<int>(
-                  initialValue: _menuId,
-                  decoration: const InputDecoration(labelText: 'Menu'),
-                  items: [
-                    for (final m in _menus)
-                      DropdownMenuItem<int>(
-                        value: m['id'] as int,
-                        child: Text(
-                          '${m['nama_menu']} (${rupiah(m['harga_normal'] as int)})',
-                        ),
+                if (_error != null) ...[
+                  KotakPesan(jenis: JenisLencana.galat, isi: Text(_error!)),
+                  const SizedBox(height: 12),
+                ],
+                KartuBagian(
+                  judul: 'Terbitkan listing surplus',
+                  ikon: Icons.sell_rounded,
+                  isi: [
+                    DropdownButtonFormField<int>(
+                      style: tema.textTheme.bodyLarge,
+                      initialValue: _menuId,
+                      decoration: const InputDecoration(labelText: 'Menu'),
+                      items: [
+                        for (final m in _menus)
+                          DropdownMenuItem<int>(
+                            value: m['id'] as int,
+                            child: Text(
+                              '${m['nama_menu']} '
+                              '(${rupiah(m['harga_normal'] as int)})',
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _menuId = v),
+                    ),
+                    TextField(
+                      controller: _harga,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Harga khusus',
+                        prefixText: 'Rp ',
                       ),
+                    ),
+                    TextField(
+                      controller: _stok,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Stok',
+                        helperText:
+                            'Saran stok dari rekomendasi menunggu server.',
+                      ),
+                    ),
+                    DropdownButtonFormField<int>(
+                      style: tema.textTheme.bodyLarge,
+                      initialValue: _jam,
+                      decoration: const InputDecoration(
+                        labelText: 'Batas ambil',
+                      ),
+                      items: [
+                        for (final j in [1, 2, 3, 5, 8])
+                          DropdownMenuItem<int>(
+                            value: j,
+                            child: Text('$j jam lagi'),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _jam = v ?? _jam),
+                    ),
+                    TombolAksi(
+                      label: 'Buat Listing',
+                      aksi: () => _simpan(muatUlang),
+                    ),
                   ],
-                  onChanged: (v) => setState(() => _menuId = v),
                 ),
-                TextField(
-                  controller: _harga,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Harga khusus'),
-                ),
-                TextField(
-                  controller: _stok,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Stok',
-                    helperText: 'Saran stok dari rekomendasi menunggu server.',
-                  ),
-                ),
-                DropdownButtonFormField<int>(
-                  initialValue: _jam,
-                  decoration: const InputDecoration(labelText: 'Batas ambil'),
-                  items: [
-                    for (final j in [1, 2, 3, 5, 8])
-                      DropdownMenuItem<int>(value: j, child: Text('$j jam lagi')),
-                  ],
-                  onChanged: (v) => setState(() => _jam = v ?? _jam),
-                ),
-                const SizedBox(height: 16),
-                TombolAksi(
-                  label: 'Buat Listing',
-                  aksi: () => _simpan(muatUlang),
-                ),
-                const SizedBox(height: 16),
-                if (listing.isEmpty) const Text('Belum ada listing.'),
+                const SizedBox(height: 20),
+                Text('Listing Toko', style: tema.textTheme.titleLarge),
+                const SizedBox(height: 10),
+                if (listing.isEmpty)
+                  const KeadaanKosong('Belum ada listing.'),
                 for (final l in listing)
                   Card(
+                    margin: const EdgeInsets.only(bottom: 10),
                     child: ListTile(
-                      title: Text(l.namaMenu),
+                      title: Text(l.namaMenu, style: tema.textTheme.titleMedium),
                       subtitle: Text(
                         '${l.status} - stok ${l.stok}, sampai '
                         '${tanggalIso(l.batas)} ${l.batas.hour}.'
                         '${l.batas.minute.toString().padLeft(2, '0')}',
                       ),
-                      trailing: Text(rupiah(l.hargaKhusus)),
+                      trailing: Text(
+                        rupiah(l.hargaKhusus),
+                        style: tema.textTheme.titleMedium?.copyWith(
+                          color: w.primary,
+                        ),
+                      ),
                     ),
                   ),
               ],

@@ -1,10 +1,10 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api_client.dart';
 import '../../merchant/surplus.dart';
 import '../../widgets/grafik_batang.dart';
+import '../../widgets/keadaan_kosong.dart';
 import '../../widgets/muat_data.dart';
 
 class MerchantSurplusScreen extends StatelessWidget {
@@ -13,6 +13,8 @@ class MerchantSurplusScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final api = context.read<ApiClient>();
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Analisis Surplus')),
@@ -20,17 +22,13 @@ class MerchantSurplusScreen extends StatelessWidget {
         ambil: () => ambilSurplus(api),
         isi: (context, menuSurplus, _) => [
           if (menuSurplus.isEmpty)
-            const Text(
+            const KeadaanKosong(
               'Belum ada catatan produksi. Catat produksi dan penjualan '
               'harian di Pencatatan Produksi.',
             )
           else ...[
-            const Text(
-              'Ringkasan Surplus',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
+            Text('Ringkasan Surplus', style: tema.textTheme.titleLarge),
             const SizedBox(height: 12),
-
             Row(
               children: [
                 Expanded(
@@ -46,29 +44,28 @@ class MerchantSurplusScreen extends StatelessWidget {
                   child: _SummaryCard(
                     title: 'Menu Tercatat',
                     value: '${menuSurplus.length}',
-                    icon: Icons.restaurant_menu,
+                    icon: Icons.restaurant_menu_rounded,
                   ),
                 ),
               ],
             ),
-
             const SizedBox(height: 24),
-
-            const Text(
+            Text(
               'Surplus dan Rekomendasi Produksi',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              style: tema.textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Surplus = produksi - terjual. Rekomendasi produksi = rata-rata '
               'penjualan harian dari semua catatan ditambah 10%, muncul setelah '
               'menu tercatat minimal 7 hari. Grafik menunjukkan surplus per '
               'tanggal dari 30 catatan terakhir; tekan lama satu batang untuk '
               'melihat angkanya.',
-              style: TextStyle(color: Colors.black54),
+              style: tema.textTheme.bodyMedium?.copyWith(
+                color: w.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 12),
-
             ...menuSurplus.map((menu) {
               final rekomendasi = menu.rekomendasiProduksi;
               final rataRata = menu.rataRataSurplus
@@ -79,10 +76,12 @@ class MerchantSurplusScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     ListTile(
-                      leading: const CircleAvatar(
-                        child: Icon(Icons.restaurant),
+                      leading: CircleAvatar(
+                        backgroundColor: w.primaryContainer,
+                        foregroundColor: w.onPrimaryContainer,
+                        child: const Icon(Icons.restaurant_rounded),
                       ),
-                      title: Text(menu.namaMenu),
+                      title: Text(menu.namaMenu, style: tema.textTheme.titleMedium),
                       subtitle: Text(
                         'Surplus ${menu.totalSurplus} porsi dalam '
                         '${menu.jumlahHari} hari\n'
@@ -93,19 +92,16 @@ class MerchantSurplusScreen extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text(
-                            'Rekomendasi',
-                            style: TextStyle(fontSize: 10),
-                          ),
+                          Text('Rekomendasi', style: tema.textTheme.labelSmall),
                           Text(
                             rekomendasi == null
                                 ? 'Belum cukup data'
                                 : '$rekomendasi porsi',
-                            style: TextStyle(
+                            style: tema.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.bold,
                               color: rekomendasi == null
-                                  ? Colors.black54
-                                  : Colors.green,
+                                  ? w.onSurfaceVariant
+                                  : w.tertiary,
                             ),
                           ),
                         ],
@@ -147,29 +143,25 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final w = tema.colorScheme;
     return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: Colors.blue),
+            Icon(icon, color: w.primary),
             const SizedBox(height: 12),
             Text(
               title,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.black54,
+              style: tema.textTheme.bodySmall?.copyWith(
+                color: w.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 4),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+            Text(value, style: tema.textTheme.headlineSmall),
           ],
         ),
       ),
